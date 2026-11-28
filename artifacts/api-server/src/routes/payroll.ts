@@ -117,6 +117,7 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
       `SELECT pi.id, pi.employee_id, pi.base_salary, pi.allowance, pi.gross_salary,
               pi.kasbon_deduction, pi.total_deductions, pi.net_salary,
               pi.bpjs_jht_employee, pi.bpjs_kes_employee, pi.pph21, pi.other_deductions,
+              pi.is_paid, pi.paid_at, pi.paid_by,
               e.first_name, e.last_name
          FROM public.payroll_items pi
          JOIN public.employees e ON e.id = pi.employee_id AND e.company_id = $1
@@ -135,6 +136,7 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
           bpjsJhtEmployee: row.bpjs_jht_employee, bpjsKesEmployee: row.bpjs_kes_employee,
           pph21: row.pph21, otherDeductions: row.other_deductions,
           totalDeductions: row.total_deductions, netSalary: row.net_salary,
+          isPaid: row.is_paid === true, paidAt: row.paid_at ?? null, paidBy: row.paid_by ?? null,
         },
         employee: { firstName: row.first_name, lastName: row.last_name },
       })),

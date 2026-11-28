@@ -124,7 +124,7 @@ try{
  const version=(await admin.query('SHOW server_version')).rows[0].server_version;
  assert.match(version,/^16\./);console.log('POSTGRES',version,'FIXTURE_ONLY',true);
  for(const table of tables)await createFixtureTable(table);
- await admin.query(`ALTER TABLE accounting_entries ADD COLUMN checksum_hash text, ADD COLUMN previous_entry_id integer;
+ await admin.query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS checksum_hash text, ADD COLUMN IF NOT EXISTS previous_entry_id integer;
  CREATE UNIQUE INDEX ci_source_company ON accounting_entries(company_id,source,source_id);
  CREATE TABLE journal_sequences(journal_prefix text,company_id integer,year integer,next_seq integer,PRIMARY KEY(journal_prefix,company_id,year));
  CREATE TABLE financial_periods(company_id integer,year integer,month integer,is_closed boolean,override_allowed boolean);
