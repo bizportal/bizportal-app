@@ -413,10 +413,44 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     expect((await savePlan(31,{...planFixture,choice,installmentAmount:amount})).status).toBe(200);
   }
   const reservationCount=async()=>(await db.query("SELECT count(*)::int n FROM public.payroll_kasbon_auto_reservations")).rows[0].n;
+  function enableSignedDraftSession(){
+    state.signedOnly=true;
+    vi.stubEnv("BIZPORTAL_SIGNED_OTP_ENABLED_DEV","true");
+    vi.stubEnv("BIZPORTAL_SESSION_SECRET",syntheticSecret);
+    signedCookie=cookie();
+  }
+  it("rejects legacy, missing, expired, tampered and revoked OTP sessions before applying a complete Draft",async()=>{
+    await setupPlan();
+    vi.stubEnv("PAYROLL_DEV_SETUP_APPLY_ENABLED","true");
+    expect((await preview()).data).toMatchObject({canApplySetup:false,applySetupStatus:"signed_session_required"});
+    const verified=await digest();
+    expect((await apply(verified)).status).toBe(401);
+    enableSignedDraftSession();
+    const valid=signedCookie;
+    expect((await preview()).data).toMatchObject({canApplySetup:true,applySetupStatus:"ready"});
+    signedCookie="";expect((await apply(verified)).status).toBe(401);
+    const [payload,signature]=valid.split(".");
+    signedCookie=payload+"."+(signature[0]==="A"?"B":"A")+signature.slice(1);
+    expect((await apply(verified)).status).toBe(401);
+    signedCookie=cookie(Date.now()-1000);expect((await apply(verified)).status).toBe(401);
+    signedCookie=valid;
+    await db.query("UPDATE public.users SET is_active=false WHERE id='fixture-admin'");
+    expect((await apply(verified)).status).toBe(401);
+    await db.query("UPDATE public.users SET is_active=true,role='admin' WHERE id='fixture-admin'");
+    expect((await preview()).data).toMatchObject({canApplySetup:false,applySetupStatus:"role_not_allowed"});
+    expect((await apply(verified)).status).toBe(403);
+    await db.query("UPDATE public.users SET role='super_admin' WHERE id='fixture-admin'");
+    expect(await counts()).toEqual({profiles:1,deductions:5,items:0,journals:0,advances:3});
+    expect(await reservationCount()).toBe(0);
+    expect(state.shared).toBe(0);
+  });
   it("requires an explicitly enabled complete preview and rejects stale digest or foreign Draft",async()=>{
+    enableSignedDraftSession();
+    expect((await preview()).data).toMatchObject({canApplySetup:false,applySetupStatus:"feature_disabled"});
     const incomplete=await digest();
     expect((await apply(incomplete)).status).toBe(501);
     vi.stubEnv("PAYROLL_DEV_SETUP_APPLY_ENABLED","true");
+    expect((await preview()).data).toMatchObject({canApplySetup:false,applySetupStatus:"configuration_incomplete"});
     expect((await apply(incomplete)).status).toBe(409);
     expect((await save()).status).toBe(200);
     expect((await apply(incomplete)).status).toBe(409);
@@ -424,14 +458,15 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     expect((await apply(verified,8,2)).status).toBe(404);
     expect((await apply(verified,14)).status).toBe(409);
     expect((await apply(verified,8,1,{sampleEmployeeIds:[21]})).status).toBe(400);
-    state.role="admin";expect((await apply(verified)).status).toBe(403);
+    await db.query("UPDATE public.users SET role='admin' WHERE id='fixture-admin'");expect((await apply(verified)).status).toBe(403);
     expect(await counts()).toEqual({profiles:1,deductions:5,items:0,journals:0,advances:0});
     expect(await reservationCount()).toBe(0);
   });
   it("applies full verified salary and FULL kasbon into Draft without settling or duplicating",async()=>{
+    enableSignedDraftSession();
     await setupPlan();
     vi.stubEnv("PAYROLL_DEV_SETUP_APPLY_ENABLED","true");
-    expect((await preview()).data).toMatchObject({canApplySetup:true,readOnly:true,readyForPayment:false,
+    expect((await preview()).data).toMatchObject({canApplySetup:true,applySetupStatus:"ready",readOnly:true,readyForPayment:false,
       rows:[{employeeId:21,net:"4450000.00",deductions:{kasbon_deduction:"500000.00"},issues:[]}]});
     const verified=await digest();
     expect((await apply(verified)).data).toMatchObject({companyId:1,runId:8,added:1,reserved:1,
@@ -450,6 +485,7 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     expect(state.shared).toBe(0);
   });
   it("rolls back item and reservation together on a late INSERT failure; installment can be retried",async()=>{
+    enableSignedDraftSession();
     await setupPlan("INSTALLMENT","123456");
     vi.stubEnv("PAYROLL_DEV_SETUP_APPLY_ENABLED","true");
     expect((await apply(await digest())).status).toBe(503);

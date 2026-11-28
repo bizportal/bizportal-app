@@ -7,7 +7,8 @@ import {isDevelopmentEnvironment} from "./dev-auth";
 import {loadEffectivePayrollSetupPreview} from "./payroll-setup-effective-read";
 import {payrollDevReaderSafeReason,payrollDevReaderTransport} from "./payroll-dev-reader-safe-error";
 
-type ScopedRequest=Request&{payrollCompanyId?:number;payrollActor?:{role:string}};
+type ScopedRequest=Request&{payrollCompanyId?:number;payrollActor?:{role:string};payrollSignedSession?:boolean};
+type ApplySetupStatus="signed_session_required"|"role_not_allowed"|"feature_disabled"|"configuration_incomplete"|"draft_not_clean"|"ready";
 const allowed=(role?:string)=>["admin","owner","super_admin"].includes(role?.toLowerCase()??"");
 export type PayrollPreviewAvailability =
   "ready" | "dev_only" | "role_not_allowed" |
@@ -63,6 +64,9 @@ export function registerDevEffectiveSetupApply(router:IRouter):void{
     }
     if(!["owner","super_admin"].includes(req.payrollActor?.role?.toLowerCase()??"")){
       res.status(403).json({message:"Hanya Owner atau Super Admin boleh menerapkan konfigurasi Payroll."});return;
+    }
+    if(req.payrollSignedSession!==true){
+      res.status(401).json({message:"Penerapan Draft Payroll memerlukan sesi OTP email terverifikasi."});return;
     }
     if(!canApplyEffectiveSetup(req.payrollActor?.role)){
       res.status(501).json({message:"Penerapan Draft Payroll DEV belum diaktifkan."});return;
@@ -182,14 +186,18 @@ export function registerEffectiveSetupPreviewRoutes(router:IRouter):void{
       await setPayrollCompanyScope(client,companyId);
       stage="read_preview";
       const result=await loadEffectivePayrollSetupPreview((sql,args)=>client!.query(sql,args),companyId,runId);
-      let applyReady=false;
-      if(result.kind==="ok"&&canApplyEffectiveSetup(req.payrollActor?.role)&&completeSetup(result)){
+      // Keep the read-only preview available, but report why the signed write
+      // is unavailable. Never offer Draft materialization to a legacy DEV session.
+      let applySetupStatus:ApplySetupStatus=req.payrollSignedSession!==true?"signed_session_required":
+        !["owner","super_admin"].includes(req.payrollActor?.role?.toLowerCase()??"")?"role_not_allowed":
+        !canApplyEffectiveSetup(req.payrollActor?.role)?"feature_disabled":"configuration_incomplete";
+      if(result.kind==="ok"&&applySetupStatus==="configuration_incomplete"&&completeSetup(result)){
         const run=await client.query(`SELECT id FROM public.payroll_runs WHERE company_id=$1 AND id=$2
           AND status='draft' AND posting_status='pending' AND approved_at IS NULL
           AND accounting_entry_id IS NULL AND payment_entry_id IS NULL`,[companyId,runId]);
         const items=await client.query("SELECT id FROM public.payroll_items WHERE run_id=$1 LIMIT 1",[runId]);
         const held=await client.query("SELECT id FROM public.payroll_kasbon_auto_reservations WHERE company_id=$1 AND run_id=$2 LIMIT 1",[companyId,runId]);
-        applyReady=run.rowCount===1&&!items.rowCount&&!held.rowCount;
+        applySetupStatus=run.rowCount===1&&!items.rowCount&&!held.rowCount?"ready":"draft_not_clean";
       }
       stage="commit";
       await client.query("COMMIT");started=false;
@@ -199,7 +207,7 @@ export function registerEffectiveSetupPreviewRoutes(router:IRouter):void{
       if(result.kind==="not_draft"){
         res.status(409).json({message:"Pratinjau konfigurasi hanya tersedia pada periode Draft."});return;
       }
-      res.json({...result.preview,digest:setupDigest(result),canApplySetup:applyReady});
+      res.json({...result.preview,digest:setupDigest(result),applySetupStatus,canApplySetup:applySetupStatus==="ready"});
     }catch(error){
       if(started&&client)try{await client.query("ROLLBACK");}catch{}
       const previewFailureReason=payrollDevReaderSafeReason(error);
