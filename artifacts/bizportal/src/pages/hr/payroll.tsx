@@ -158,6 +158,7 @@ export default function PayrollWorkspace() {
   }
 
   const draft = detail?.run.status === "draft";
+  const paidItemCount = detail?.items.filter(({item})=>item.isPaid===true&&Boolean(item.paidAt)).length ?? 0;
   const statusCounts = {
     all: runs.length,
     draft: runs.filter((run) => run.status === "draft").length,
@@ -307,6 +308,7 @@ export default function PayrollWorkspace() {
                   {[[ "Item Gaji", totals.itemCount.toString() ], [ "Gaji Kotor", storedAmount(totals.gross) ], [ "Kasbon", storedAmount(totals.advances) ], [ "Gaji Bersih", storedAmount(totals.net) ]].map(([label, value]) =>
                     <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold">{value}</p></div>)}
                 </div>
+                <p role="status" className="text-xs text-muted-foreground">Pembayaran karyawan tercatat: {paidItemCount}/{detail.items.length}. Slip tersedia untuk karyawan yang status bayarnya sudah tercatat.</p>
                 {detail.items.length === 0 && <p role="status" className="text-sm text-muted-foreground">Belum ada item gaji tersimpan pada periode ini. Nominal belum dihitung, bukan Rp0. Jumlah karyawan aktif tersedia melalui pratinjau baca-saja.</p>}
                 {draft && <div className="flex flex-wrap gap-2">
                   <Button variant="outline" disabled title="Impor gaji master lama dinonaktifkan. Gunakan konfigurasi Gaji, Tunjangan dan Potongan serta pratinjau."><Users className="mr-2 h-4 w-4" />Muat Karyawan Aktif</Button>
