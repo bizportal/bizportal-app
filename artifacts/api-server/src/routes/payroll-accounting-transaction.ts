@@ -199,14 +199,14 @@ async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter
     employee_id AS "employeeId",payroll_item_id AS "payrollItemId",advance_id AS "advanceId",
     period::text,amount::text,balance_at_preparation::text AS "heldBalance",state,
     confirmed_at AS "confirmedAt",cancelled_at AS "cancelledAt"
-    FROM public.payroll_kasbon_auto_reservations WHERE run_id=$1 AND company_id=$2 ORDER BY advance_id,id FOR UPDATE`, [runId, companyId]);
+    FROM public.payroll_kasbon_auto_reservations WHERE run_id=$1 AND company_id=$2 ORDER BY advance_id,id${replay?"":" FOR UPDATE"}`, [runId, companyId]);
   const holds = holdResult.rows;
   const advanceIds = holds.map(h => h.advanceId);
   if (new Set(advanceIds).size !== advanceIds.length) fail("DUPLICATE_ADVANCE");
   const advanceRows = await client.query<Advance>(`SELECT id,company_id,employee_id,type,currency,amount::text,
     paid_amount::text,settled_amount::text,remaining_amount::text,receivable_account_id,status,lifecycle_status,
     approved_at,approved_by,disbursed_at,disbursed_by,accounting_entry_id,posting_status,voided_at
-    FROM public.cash_advances WHERE company_id=$1 AND id=ANY($2::integer[]) ORDER BY id FOR UPDATE`, [companyId, advanceIds]);
+    FROM public.cash_advances WHERE company_id=$1 AND id=ANY($2::integer[]) ORDER BY id${replay?"":" FOR UPDATE"}`, [companyId, advanceIds]);
   if (advanceRows.rows.length !== advanceIds.length) fail("ADVANCE_MISSING_OR_FOREIGN");
   if (!replay && advanceIds.length && !legacyEnabled) {
     const legacySchedules = await client.query(`SELECT id FROM public.cash_advance_installment_schedules
