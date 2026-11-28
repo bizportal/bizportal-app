@@ -20,3 +20,17 @@ describe("Payroll DEV setup preview capability is explicit",()=>{
     expect(payrollPage).toContain('<Button variant="outline" disabled title="Menunggu verifikasi alokasi kasbon"');
   });
 });
+
+describe("Audited financial period registration",()=>{
+  it("requires server capability, matching company and pending draft or reviewed run",()=>{
+    expect(payrollPage).toContain("capabilities.companyId===companyId&&capabilities.canRegisterFinancialPeriod===true");
+    expect(payrollPage).toContain('canRegisterFinancialPeriod && detail.run.companyId===companyId && detail.run.postingStatus==="pending" && (draft || detail.run.status==="reviewed")');
+    expect(payrollPage).toContain("setCanRegisterFinancialPeriod(false)");
+  });
+  it("uses the audited endpoint and keeps the same request on retry",()=>{
+    expect(payrollPage).toContain("pending??{requestId:crypto.randomUUID(),note:note.trim()}");
+    expect(payrollPage).toContain("/register-financial-period?companyId=");
+    expect(payrollPage).toContain("result.companyId!==companyId||result.runId!==runId");
+    expect(payrollPage).toContain("result.payrollApproved!==false||result.fundingApproved!==false||result.accountingPosted!==false||result.salaryPaid!==false");
+  });
+});

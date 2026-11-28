@@ -46,6 +46,35 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+function PayrollFinancialPeriodPanel({companyId,runId,month,year}:{companyId:number;runId:number;month:number;year:number}) {
+  const [note,setNote]=useState("");
+  const [pending,setPending]=useState<{requestId:string;note:string}|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [done,setDone]=useState(false);
+  const [message,setMessage]=useState("");
+  const valid=note.trim().length>=10&&note.trim().length<=500;
+  async function register(){
+    if(busy||done||(!pending&&!valid))return;
+    if(!window.confirm("Daftarkan periode keuangan untuk perusahaan dan Draft ini? Tidak ada persetujuan gaji, jurnal atau pembayaran."))return;
+    setBusy(true);setMessage("");
+    try{
+      const body=pending??{requestId:crypto.randomUUID(),note:note.trim()};
+      setPending(body);
+      const result=await api<{ok:boolean;companyId:number;runId:number;periodId:number;payrollApproved:boolean;fundingApproved:boolean;accountingPosted:boolean;salaryPaid:boolean}>(`/api/payroll/runs/${runId}/register-financial-period?companyId=${companyId}`,{method:"POST",body:JSON.stringify(body)});
+      if(result.ok!==true||result.companyId!==companyId||result.runId!==runId||!Number.isSafeInteger(result.periodId)||result.periodId<=0||result.payrollApproved!==false||result.fundingApproved!==false||result.accountingPosted!==false||result.salaryPaid!==false)throw Error("Bukti registrasi belum valid.");
+      setDone(true);setMessage(`Periode keuangan tersedia (ID ${result.periodId}). Tidak ada jurnal atau pembayaran.`);
+    }catch(e){setMessage(e instanceof Error?e.message:"Registrasi gagal. Ulangi dengan permintaan yang sama.");}
+    finally{setBusy(false);}
+  }
+  return <section className="space-y-2 rounded-lg border p-3 text-sm" aria-label="Registrasi periode keuangan Payroll">
+    <h3 className="font-semibold">Periode Keuangan {month}/{year} — DEV</h3>
+    <p>Registrasi perusahaan {companyId}, Payroll #{runId}. Tidak menyetujui atau membayar gaji.</p>
+    <label className="block">Catatan registrasi<textarea aria-label="Catatan registrasi periode" className="block w-full rounded border p-2" value={note} maxLength={500} disabled={busy||done||pending!==null} onChange={e=>setNote(e.target.value)}/></label>
+    <Button disabled={busy||done||(!pending&&!valid)} onClick={()=>void register()}>{busy?"Mendaftarkan…":pending&&!done?"Periksa ulang registrasi":"Daftarkan Periode Keuangan"}</Button>
+    {message&&<p role={done?"status":"alert"}>{message}</p>}
+  </section>;
+}
+
 export default function PayrollWorkspace() {
   const { activeCompany, activeCompanyId, isConsolidated, isLoading: companyLoading } = useCompany();
   const companyId = !isConsolidated && Number.isSafeInteger(Number(activeCompanyId)) && Number(activeCompanyId) > 0
@@ -57,6 +86,7 @@ export default function PayrollWorkspace() {
   const [canPreviewSetup, setCanPreviewSetup] = useState(false);
   const [canReviewApproval,setCanReviewApproval]=useState(false);
   const [canPostAccounting,setCanPostAccounting]=useState(false);
+  const [canRegisterFinancialPeriod,setCanRegisterFinancialPeriod]=useState(false);
   const [canReviewComponents, setCanReviewComponents] = useState(false);
   const [showComponents, setShowComponents] = useState(false);
   const [previewSetupStatus, setPreviewSetupStatus] = useState<string | null>(null);
@@ -90,6 +120,7 @@ export default function PayrollWorkspace() {
     setCanPreviewSetup(false);
     setCanReviewApproval(false);
     setCanPostAccounting(false);
+    setCanRegisterFinancialPeriod(false);
     setCanReviewComponents(false);
     setShowComponents(false);
     setPreviewSetupStatus(null);
@@ -105,7 +136,7 @@ export default function PayrollWorkspace() {
     setLoading(true);
     Promise.all([
       api<{ runs: PayrollRun[] }>(`/api/payroll/runs?companyId=${companyId}`),
-      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; canReviewApproval?: boolean; canPostAccounting?:boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
+      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; canReviewApproval?: boolean; canPostAccounting?:boolean; canRegisterFinancialPeriod?:boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
     ])
       .then(([{ runs: result }, capabilities]) => {
         if (cancelled) return;
@@ -115,6 +146,7 @@ export default function PayrollWorkspace() {
         setCanPreviewSetup(capabilities.companyId === companyId && capabilities.canPreviewSetup === true);
         setCanReviewApproval(capabilities.companyId===companyId&&capabilities.canReviewApproval===true);
         setCanPostAccounting(capabilities.companyId===companyId&&capabilities.canPostAccounting===true);
+        setCanRegisterFinancialPeriod(capabilities.companyId===companyId&&capabilities.canRegisterFinancialPeriod===true);
         setCanReviewComponents(capabilities.companyId === companyId && capabilities.canReviewComponents === true);
         setPreviewSetupStatus(capabilities.companyId === companyId ? (capabilities.previewSetupStatus ?? null) : null);
       })
@@ -330,6 +362,7 @@ export default function PayrollWorkspace() {
                   if(updated.run.id!==id||updated.run.companyId!==scope)throw Error("Lingkup rincian tidak cocok.");
                   setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
                 }} />}
+                {canRegisterFinancialPeriod && detail.run.companyId===companyId && detail.run.postingStatus==="pending" && (draft || detail.run.status==="reviewed") && <PayrollFinancialPeriodPanel key={`period:${companyId}:${detail.run.id}`} companyId={companyId} runId={detail.run.id} month={detail.run.month} year={detail.run.year}/>}
                 {draft && canReviewApproval && detail.run.companyId===companyId && <PayrollDevApprovalPanel
                   key={companyId+":"+detail.run.id} companyId={companyId} runId={detail.run.id}
                   onApproved={async()=>{
