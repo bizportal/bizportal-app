@@ -180,6 +180,26 @@ try{
  for(const table of ['accounting_entries','journal_sequences','ledger_events','financial_outbox_events','payroll_runs','cash_advances','payroll_kasbon_auto_reservations','employees','chart_of_accounts','accounting_journals','financial_periods','accounting_settings']){
   await admin.query(`ALTER TABLE ${quote(table)} ENABLE ROW LEVEL SECURITY; CREATE POLICY ci_scope ON ${quote(table)} TO bizportal_payroll_settlement_dev USING(company_id=NULLIF(current_setting('app.payroll_company_id',true),'')::integer) WITH CHECK(company_id=NULLIF(current_setting('app.payroll_company_id',true),'')::integer)`);
  }
+ // Match the actual CST-DEV state-specific UPDATE visibility instead of
+ // the representative FOR ALL policy. The already-posted run and confirmed
+ // hold remain SELECT-visible, but cannot be locked through UPDATE RLS.
+ await admin.query(`
+ DROP POLICY ci_scope ON payroll_runs;
+ CREATE POLICY ci_run_read ON payroll_runs FOR SELECT TO bizportal_payroll_settlement_dev
+ USING(company_id=1 AND current_setting('app.payroll_company_id',true)='1');
+ CREATE POLICY ci_run_post ON payroll_runs FOR UPDATE TO bizportal_payroll_settlement_dev
+ USING(company_id=1 AND current_setting('app.payroll_company_id',true)='1' AND status='reviewed'
+   AND posting_status='pending' AND approved_at IS NOT NULL AND accounting_entry_id IS NULL
+   AND payment_entry_id IS NULL AND notes LIKE '%[PAYROLL_SUPER_ADMIN_APPROVAL_V1]%')
+ WITH CHECK(company_id=1 AND current_setting('app.payroll_company_id',true)='1' AND status='approved'
+   AND posting_status='posted' AND accounting_entry_id IS NOT NULL AND payment_entry_id IS NULL);
+ DROP POLICY ci_scope ON payroll_kasbon_auto_reservations;
+ CREATE POLICY ci_hold_read ON payroll_kasbon_auto_reservations FOR SELECT TO bizportal_payroll_settlement_dev
+ USING(company_id=1 AND current_setting('app.payroll_company_id',true)='1');
+ CREATE POLICY ci_hold_confirm ON payroll_kasbon_auto_reservations FOR UPDATE TO bizportal_payroll_settlement_dev
+ USING(company_id=1 AND current_setting('app.payroll_company_id',true)='1' AND state='prepared')
+ WITH CHECK(company_id=1 AND current_setting('app.payroll_company_id',true)='1'
+   AND state='confirmed' AND confirmed_at IS NOT NULL);`);
  for(const [table,parent,key] of [['accounting_entry_lines','accounting_entries','entry_id'],['payroll_items','payroll_runs','run_id']]){
   await admin.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; CREATE POLICY ci_scope ON ${table} TO bizportal_payroll_settlement_dev USING(EXISTS(SELECT 1 FROM ${parent} r WHERE r.id=${table}.${key} AND r.company_id=NULLIF(current_setting('app.payroll_company_id',true),'')::integer)) WITH CHECK(EXISTS(SELECT 1 FROM ${parent} r WHERE r.id=${table}.${key} AND r.company_id=NULLIF(current_setting('app.payroll_company_id',true),'')::integer))`);
  }

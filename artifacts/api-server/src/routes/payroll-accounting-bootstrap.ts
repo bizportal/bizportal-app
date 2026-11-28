@@ -42,9 +42,8 @@ function settlementUrl(raw: string): string {
     login === LOGIN + "." + DEV_REF && ["5432", "6543"].includes(u.port || "5432");
   if (!["postgres:", "postgresql:"].includes(u.protocol) || !(direct || pooler) || !u.password ||
       u.pathname !== "/postgres" || u.hash ||
-      [...u.searchParams.keys()].some(k => k !== "sslmode" && k !== "sslrootcert") ||
-      u.searchParams.getAll("sslmode").length !== 1 || u.searchParams.get("sslmode") !== "verify-full" ||
-      u.searchParams.getAll("sslrootcert").length > 1) rejected();
+      [...u.searchParams.keys()].some(k => k !== "sslmode") ||
+      u.searchParams.getAll("sslmode").length !== 1 || u.searchParams.get("sslmode") !== "verify-full") rejected();
   return raw;
 }
 
@@ -64,7 +63,7 @@ export async function prepareDevPayrollAtomicRuntime(): Promise<boolean> {
       if (typeof raw !== "string" || raw.length > 16_384) rejected();
       const url = settlementUrl(raw.trim());
       if (!enabled() || !isSignedOtpDevEnabled() || JSON.stringify(configuration()) !== key) rejected();
-      pool = createDedicatedPayrollPool(url);
+      pool = createDedicatedPayrollPool(url, LOGIN);
       // Existing binder checks direct role, read-only catalog snapshot and ACLs
       // before publishing. No salary/ledger writes or user session are created.
       await bindDevPayrollAtomicHttpRuntime({ pool, writer, allowedOrigin: cfg.origin });

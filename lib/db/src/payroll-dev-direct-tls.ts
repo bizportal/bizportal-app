@@ -14,34 +14,39 @@ const DEV_HOST = "db.xssrfshdrtdfupgqwfdw.supabase.co";
  * Remove the accepted sslmode parameter before passing the CA to the driver.
  * Other connections, including shared BizPortal and PROD, remain unchanged.
  */
-export type DevPayrollDirectRole = "bizportal_payroll_dev" | "bizportal_payroll_approver_dev";
+export type DevPayrollDirectRole = "bizportal_payroll_dev" | "bizportal_payroll_approver_dev" | "bizportal_payroll_settlement_dev";
 export function payrollDedicatedConnectionConfig(connectionString: string, appEnv: string | undefined,
   role: DevPayrollDirectRole = "bizportal_payroll_dev"): Pick<PoolConfig, "connectionString" | "ssl"> {
-  if (role === "bizportal_payroll_approver_dev" && appEnv !== "development")
-    throw new Error("PAYROLL_DEV_APPROVER_ENV_REQUIRED");
+  const settlement = role === "bizportal_payroll_settlement_dev";
+  const approver = role === "bizportal_payroll_approver_dev";
+  if (appEnv !== "development" && (settlement || approver))
+    throw new Error(settlement ? "PAYROLL_DEV_SETTLEMENT_ENV_REQUIRED" : "PAYROLL_DEV_APPROVER_ENV_REQUIRED");
   if (appEnv !== "development") return { connectionString };
   const u = new URL(connectionString);
-  const approvalPooler = role === "bizportal_payroll_approver_dev" &&
+  const writerPooler = (approver || settlement) &&
     /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(u.hostname);
-  if (u.hostname !== DEV_HOST && !approvalPooler) {
-    if (role === "bizportal_payroll_approver_dev") throw new Error("PAYROLL_DEV_APPROVER_HOST_INVALID");
+  if (u.hostname !== DEV_HOST && !writerPooler) {
+    if (settlement || approver) throw new Error(settlement ? "PAYROLL_DEV_SETTLEMENT_HOST_INVALID" : "PAYROLL_DEV_APPROVER_HOST_INVALID");
     return { connectionString };
   }
   const modes = u.searchParams.getAll("sslmode");
+  const allowedPort = u.port === "" || u.port === "5432" ||
+    (settlement && writerPooler && u.port === "6543");
   if (!["postgres:", "postgresql:"].includes(u.protocol) ||
-      decodeURIComponent(u.username) !== (approvalPooler ? role + ".xssrfshdrtdfupgqwfdw" : role) ||
-      (u.port !== "" && u.port !== "5432") || u.pathname !== "/postgres" ||
-      modes.length > 1 || modes.some(m => !["require", "verify-ca", "verify-full"].includes(m))) {
+      decodeURIComponent(u.username) !== (writerPooler ? role + ".xssrfshdrtdfupgqwfdw" : role) ||
+      !allowedPort || u.pathname !== "/postgres" || u.hash ||
+      (settlement ? modes.length !== 1 || modes[0] !== "verify-full" :
+        modes.length > 1 || modes.some(m => !["require", "verify-ca", "verify-full"].includes(m)))) {
     throw new Error("PAYROLL_DEV_DIRECT_TLS_CONFIG_INVALID");
   }
-  // Do not allow URL query fields to replace the validated host, role, or TLS
-  // configuration. This explicit direct DEV DSN accepts only sslmode.
+  // All dedicated writer credentials use verified host/role and a pinned
+  // TLS policy; arbitrary CA paths and libpq query overrides are rejected.
   for (const key of u.searchParams.keys()) {
     if (key !== "sslmode") throw new Error("PAYROLL_DEV_DIRECT_TLS_CONFIG_INVALID");
   }
   u.searchParams.delete("sslmode");
   return {
     connectionString: u.toString(),
-    ssl: { ...(approvalPooler ? {} : { ca: SUPABASE_CA }), rejectUnauthorized: true, servername: u.hostname },
+    ssl: { ...(writerPooler ? {} : { ca: SUPABASE_CA }), rejectUnauthorized: true, servername: u.hostname },
   };
 }

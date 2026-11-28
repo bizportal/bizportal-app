@@ -88,7 +88,7 @@ export type PayrollDbQueryResult = import("pg").QueryResult;
 export function createDedicatedPayrollPool(connectionString: string, devRole: DevPayrollDirectRole = "bizportal_payroll_dev"): InstanceType<typeof Pool> {
   return new Pool({
     ...payrollDedicatedConnectionConfig(connectionString, process.env.APP_ENV, devRole),
-    application_name: devRole === "bizportal_payroll_approver_dev" ? "bizportal-payroll-approver-dev" : "bizportal-payroll-dev",
+    application_name: devRole === "bizportal_payroll_settlement_dev" ? "bizportal-payroll-settlement-dev" : devRole === "bizportal_payroll_approver_dev" ? "bizportal-payroll-approver-dev" : "bizportal-payroll-dev",
     max: 2,
     idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,

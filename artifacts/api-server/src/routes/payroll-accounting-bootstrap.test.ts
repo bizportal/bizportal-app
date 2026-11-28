@@ -4,7 +4,7 @@ const state=vi.hoisted(()=>({signed:true,url:"",events:[] as string[],failArtifa
 vi.mock("@workspace/db",()=>({
  readSecret:async (_name:string)=>{state.events.push("secret");state.reads++;if(state.wait)await state.wait;
   if(state.failSecret)throw Error("synthetic-secret-provider-error");return state.url;},
- createDedicatedPayrollPool:(_url:string)=>{state.events.push("pool");state.pools++;
+ createDedicatedPayrollPool:(_url:string,role?:string)=>{expect(role).toBe("bizportal_payroll_settlement_dev");state.events.push("pool");state.pools++;
   return {connect:vi.fn(),end:async()=>{state.events.push("close");state.ends++;}};},
 }));
 vi.mock("./dev-auth",()=>({isSignedOtpDevEnabled:()=>state.signed}));
