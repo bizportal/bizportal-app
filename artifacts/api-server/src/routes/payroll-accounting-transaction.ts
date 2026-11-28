@@ -134,9 +134,19 @@ async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter
   if (!principal || principal.name !== "bizportal_payroll_settlement_dev" || principal.login !== principal.name ||
       principal.rolsuper || principal.rolbypassrls) fail("DEDICATED_SETTLEMENT_ROLE_REQUIRED");
   await client.query("SELECT set_config('app.payroll_company_id',$1,true)", [String(companyId)]);
-  await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)", [companyId, runId]);
-  const runs = await client.query<RunRow>(`SELECT id,company_id,year,month,status,posting_status,approved_at::text AS approved_at,notes,
-    accounting_entry_id,payment_entry_id FROM public.payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`, [runId, companyId]);
+  // Serialize with Draft apply and single approval on the same run lock.
+  await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)", [companyId, -runId]);
+  const runSql=`SELECT id,company_id,year,month,status,posting_status,approved_at::text AS approved_at,notes,
+    accounting_entry_id,payment_entry_id FROM public.payroll_runs WHERE id=$1 AND company_id=$2`;
+  let runs = await client.query<RunRow>(runSql+" FOR UPDATE", [runId,companyId]);
+  // The strict settlement UPDATE policy hides an already-posted row from
+  // FOR UPDATE. A scoped SELECT may verify a replay but cannot authorize a
+  // fresh posting or recover an unlinked journal.
+  if(runs.rows.length===0){
+    const visible=await client.query<RunRow>(runSql,[runId,companyId]);
+    if(visible.rows.length===1&&visible.rows[0]?.status==="approved"&&visible.rows[0]?.posting_status==="posted"&&id(visible.rows[0]?.accounting_entry_id??0))
+      runs=visible;
+  }
   const run = runs.rows[0];
   if (runs.rows.length !== 1 || !run) fail("RUN_NOT_FOUND_IN_COMPANY");
   const receipt = readPayrollSuperAdminApprovalReceipt(run.notes, run.approved_at, run.status);
@@ -190,14 +200,14 @@ async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter
     employee_id AS "employeeId",payroll_item_id AS "payrollItemId",advance_id AS "advanceId",
     period::text,amount::text,balance_at_preparation::text AS "heldBalance",state,
     confirmed_at AS "confirmedAt",cancelled_at AS "cancelledAt"
-    FROM public.payroll_kasbon_auto_reservations WHERE run_id=$1 AND company_id=$2 ORDER BY advance_id,id FOR UPDATE`, [runId, companyId]);
+    FROM public.payroll_kasbon_auto_reservations WHERE run_id=$1 AND company_id=$2 ORDER BY advance_id,id${replay?"":" FOR UPDATE"}`, [runId, companyId]);
   const holds = holdResult.rows;
   const advanceIds = holds.map(h => h.advanceId);
   if (new Set(advanceIds).size !== advanceIds.length) fail("DUPLICATE_ADVANCE");
   const advanceRows = await client.query<Advance>(`SELECT id,company_id,employee_id,type,currency,amount::text,
     paid_amount::text,settled_amount::text,remaining_amount::text,receivable_account_id,status,lifecycle_status,
     approved_at,approved_by,disbursed_at,disbursed_by,accounting_entry_id,posting_status,voided_at
-    FROM public.cash_advances WHERE company_id=$1 AND id=ANY($2::integer[]) ORDER BY id FOR UPDATE`, [companyId, advanceIds]);
+    FROM public.cash_advances WHERE company_id=$1 AND id=ANY($2::integer[]) ORDER BY id${replay?"":" FOR UPDATE"}`, [companyId, advanceIds]);
   if (advanceRows.rows.length !== advanceIds.length) fail("ADVANCE_MISSING_OR_FOREIGN");
   if (!replay && advanceIds.length && !legacyEnabled) {
     const legacySchedules = await client.query(`SELECT id FROM public.cash_advance_installment_schedules
