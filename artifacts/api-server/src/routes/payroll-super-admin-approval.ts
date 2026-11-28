@@ -188,12 +188,29 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           "SELECT status,posting_status,accounting_entry_id,payment_entry_id,approved_at,notes FROM public.payroll_runs WHERE company_id=$1 AND id=$2 FOR UPDATE",
           [companyId,runId],
         );
-        if(run.rowCount!==1){await client.query("ROLLBACK");started=false;res.status(404).json({message:"Periode tidak ditemukan."});return;}
-        const current=run.rows[0];
-        const cleanDraft=current.status==="draft"&&current.posting_status==="pending"&&
+        const isCleanDraft=(current:Record<string,unknown>)=>
+          current.status==="draft"&&current.posting_status==="pending"&&
           current.accounting_entry_id==null&&current.payment_entry_id==null&&
           current.approved_at==null&&!String(current.notes??"").includes(PAYROLL_SUPER_ADMIN_APPROVAL_MARKER);
-        if(!cleanDraft){await client.query("ROLLBACK");started=false;res.status(409).json({message:"Payroll sudah disetujui atau bukan Draft bersih."});return;}
+        if(run.rowCount!==1){
+          // DEV approver UPDATE RLS deliberately hides a reviewed row from
+          // SELECT FOR UPDATE, even though scoped SELECT can still see it.
+          // Classify a replay after acquiring the same advisory lock. Never
+          // lock or mutate through a different role or an unscoped pool.
+          if(isDevelopmentEnvironment()){
+            const visible=await client.query(
+              "SELECT status,posting_status,accounting_entry_id,payment_entry_id,approved_at,notes FROM public.payroll_runs WHERE company_id=$1 AND id=$2",
+              [companyId,runId],
+            );
+            if(visible.rowCount===1){
+              if(isCleanDraft(visible.rows[0]))throw Error("PAYROLL_DEV_APPROVAL_DRAFT_LOCK_DENIED");
+              await client.query("ROLLBACK");started=false;
+              res.status(409).json({message:"Payroll sudah disetujui atau bukan Draft bersih."});return;
+            }
+          }
+          await client.query("ROLLBACK");started=false;res.status(404).json({message:"Periode tidak ditemukan."});return;
+        }
+        if(!isCleanDraft(run.rows[0])){await client.query("ROLLBACK");started=false;res.status(409).json({message:"Payroll sudah disetujui atau bukan Draft bersih."});return;}
         const snapshot=await inspect(async(sql,args)=>client!.query(sql,args),companyId,runId);
         if(!snapshot.canApproveData||snapshot.digest!==digest){
           await client.query("ROLLBACK");started=false;
