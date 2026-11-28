@@ -324,7 +324,12 @@ export default function PayrollWorkspace() {
                     Tidak ada pemotongan kasbon atau transaksi yang dijalankan.
                   </div>
                 )}
-                {draft && canPreviewSetup && detail.run.companyId === companyId && <PayrollSetupPreview key={`${companyId}:${detail.run.id}`} companyId={companyId} runId={detail.run.id} year={detail.run.year} month={detail.run.month} />}
+                {draft && canPreviewSetup && detail.run.companyId === companyId && <PayrollSetupPreview key={`${companyId}:${detail.run.id}`} companyId={companyId} runId={detail.run.id} year={detail.run.year} month={detail.run.month} onApplied={async()=>{
+                  const scope=companyId, id=detail.run.id;
+                  const updated=await api<RunDetail>(`/api/payroll/runs/${id}?companyId=${scope}`);
+                  if(updated.run.id!==id||updated.run.companyId!==scope)throw Error("Lingkup rincian tidak cocok.");
+                  setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
+                }} />}
                 {draft && canReviewComponents && detail.run.companyId === companyId && <>
                   <PayrollLegacySalaryComparison companyId={companyId} runId={detail.run.id}/>
                   <PayrollDailySourceReference key={`${companyId}:${detail.run.id}`} year={detail.run.year} month={detail.run.month}/>

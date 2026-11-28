@@ -6,8 +6,9 @@ type PreviewRow={employeeId:number;employeeName:string;gross:string|null;net:str
   deductions:{kasbon_deduction:string|null};issues:string[]};
 type Preview={companyId:number;runId:number;year:number;month:number;employeeCount:number;
   configuredCount:number;missingSalaryCount:number;missingDeductionConfigCount:number;invalidCount:number;
-  rows:PreviewRow[];readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false};
-type Props={companyId:number;runId:number;year:number;month:number};
+  rows:PreviewRow[];readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false;
+  digest?:string;canApplySetup?:boolean};
+type Props={companyId:number;runId:number;year:number;month:number;onApplied?:()=>Promise<void>};
 const fmt=(v:string|null)=>v===null?"Belum tersedia":new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:2}).format(Number(v));
 const moneyValue=(v:unknown):v is string|null=>v===null||(typeof v==="string"&&/^[0-9]+(?:\.[0-9]{1,2})?$/.test(v)&&Number.isFinite(Number(v)));
 const issues:Record<string,string>={
@@ -41,6 +42,8 @@ export function PayrollSetupPreview(props:Props){
   const [result,setResult]=useState<Preview|null>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
+  const [applying,setApplying]=useState(false);
+  const [notice,setNotice]=useState("");
   useEffect(()=>{
     if(attempt===0)return;
     const controller=new AbortController();
@@ -57,6 +60,34 @@ export function PayrollSetupPreview(props:Props){
       .finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;controller.abort();};
   },[attempt,companyId,runId,year,month]);
+  const applyReady=result!==null&&validPreview(result,props)&&result.canApplySetup===true&&
+    typeof result.digest==="string"&&/^[0-9a-f]{64}$/.test(result.digest)&&
+    result.employeeCount>0&&result.configuredCount===result.employeeCount&&
+    !result.missingSalaryCount&&!result.missingDeductionConfigCount&&!result.invalidCount&&
+    result.rows.every(r=>r.net!==null&&r.issues.length===0);
+  async function applySetup(){
+    if(applying||loading||!result||!applyReady)return;
+    if(!window.confirm("Terapkan konfigurasi terverifikasi untuk semua karyawan ke Draft kosong? Kasbon hanya direservasi; tidak ada pembayaran atau pelunasan."))return;
+    setApplying(true);setError("");setNotice("");
+    try{
+      const response=await fetch("/api/payroll/runs/"+runId+"/apply-setup?companyId="+companyId,{
+        method:"POST",credentials:"include",cache:"no-store",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({expectedDigest:result.digest,confirm:true}),
+      });
+      const data=await response.json().catch(()=>null) as null|{
+        companyId:number;runId:number;added:number;appliedToDraft:boolean;approved:boolean;
+        posted:boolean;paid:boolean;settledKasbon:boolean;readyForPayment:boolean;message?:string;
+      };
+      if(!response.ok)throw Error(data?.message??"Draft belum berhasil diterapkan.");
+      if(!data||data.companyId!==companyId||data.runId!==runId||data.added!==result.employeeCount||
+        data.appliedToDraft!==true||data.approved!==false||data.posted!==false||data.paid!==false||
+        data.settledKasbon!==false||data.readyForPayment!==false)throw Error("Respons penerapan Draft tidak sesuai. Periksa ulang periode.");
+      setResult(null);
+      setNotice("Konfigurasi diterapkan ke Draft. Kasbon hanya direservasi, belum ada pembayaran.");
+      try{await props.onApplied?.();}catch{setError("Draft tersimpan, tetapi rincian belum dapat dimuat ulang. Buka kembali periode.");}
+    }catch(e){setResult(null);setError(e instanceof Error?e.message:"Draft belum berhasil diterapkan.");}
+    finally{setApplying(false);}
+  }
   function downloadBlankTemplate() {
     if (!result || !validPreview(result,{companyId,runId,year,month})) return;
     const content = buildPayrollSetupBlankCsv(companyId,year,month,
@@ -72,13 +103,16 @@ export function PayrollSetupPreview(props:Props){
   return <section aria-label="Pratinjau gaji dan kasbon" className="space-y-3 rounded-md border p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h3 className="font-semibold">Pratinjau Gaji &amp; Kasbon</h3>
-        <p className="text-xs text-muted-foreground">DEV · Baca-saja. Tidak menyimpan potongan, tidak mengubah saldo kasbon dan tidak membayar gaji.</p></div>
-      <Button variant="outline" disabled={loading} onClick={()=>setAttempt(n=>n+1)}>{loading?"Memuat pratinjau…":result?"Muat ulang pratinjau":"Tampilkan pratinjau"}</Button>
+        <p className="text-xs text-muted-foreground">Pratinjau DEV · Baca-saja. Penerapan Draft merupakan tindakan terpisah; tidak mengurangi saldo kasbon atau membayar gaji.</p></div>
+      <Button variant="outline" disabled={loading||applying} onClick={()=>setAttempt(n=>n+1)}>{loading?"Memuat pratinjau…":result?"Muat ulang pratinjau":"Tampilkan pratinjau"}</Button>
     </div>
+    {notice&&<p role="status" className="text-sm">{notice}</p>}
     {error&&<p role="alert" className="text-sm text-red-500">{error}</p>}
     {result&&result.companyId===companyId&&result.runId===runId&&result.year===year&&result.month===month&&<>
       <p role="status" className="text-sm">{result.configuredCount}/{result.employeeCount} karyawan memiliki struktur gaji efektif. {result.missingSalaryCount} belum memiliki struktur gaji; {result.missingDeductionConfigCount} belum lengkap potongannya.</p>
       <div className="flex flex-wrap items-center gap-3">
+        {applyReady&&
+          <Button disabled={applying||loading} onClick={()=>void applySetup()}>{applying?"Menerapkan…":"Terapkan ke Draft Payroll"}</Button>}
         <Button variant="outline" onClick={downloadBlankTemplate}>Unduh template gaji &amp; potongan (kosong)</Button>
         <p className="text-xs text-muted-foreground">Hanya file CSV lokal; semua nominal sengaja dikosongkan. Tidak mengunggah atau menyimpan data ke Payroll.</p>
       </div>
