@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PayrollKasbonAutoPlanPanel } from "./payroll-kasbon-auto-plan";
+import {PayrollBulkSetup} from "./payroll-bulk-setup";
 
 const fields = [
   {key:"baseSalary", label:"Gaji Pokok"},
@@ -131,6 +132,10 @@ export default function PayrollStandaloneComponents({companyId:validCompany}:{co
       <p className="text-sm text-muted-foreground">Konfigurasi efektif Payroll DEV. Data master HRD hanya referensi; potongan tidak diisi otomatis.</p></div>
     {error&&<div role="alert" className="rounded-md border border-red-500 p-3 text-sm text-red-500">{error}</div>}
     {notice&&<div role="status" className="rounded-md border p-3 text-sm">{notice}</div>}
+    {!loading&&employees.length>0&&<details className="rounded border p-3">
+      <summary className="cursor-pointer font-medium">Input Massal Gaji &amp; Potongan</summary>
+      <PayrollBulkSetup key={validCompany+":"+employees.map(e=>e.id).join(",")} companyId={validCompany} employees={employees} canEdit={canEdit} onSaved={()=>setSelected("")}/>
+    </details>}
     <div className="space-y-4">
       <label className="block text-sm">Karyawan aktif
         <select aria-label="Karyawan Payroll" className="mt-1 w-full rounded border bg-background p-2" value={selected}
