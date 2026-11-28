@@ -1,6 +1,7 @@
 import app from "./app";
 import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
+import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
 import { logger } from "./lib/logger";
 import { shouldRunReconciliationSchedulers } from "./lib/reconciliation/backgroundSchedulerPolicy";
 import { runFleetAutoReminderSweep } from "./lib/fleet-wa-reminder";
@@ -87,8 +88,11 @@ if (process.env.APP_ENV === "development" &&
     process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED === "true") {
   void prepareDevPayrollAtomicRuntime()
     .then(prepared => logger.info({ prepared }, "DEV Payroll atomic runtime readiness"))
-    .catch(() => logger.warn({ code: "PAYROLL_NATIVE_BOOTSTRAP_UNAVAILABLE" },
-      "DEV Payroll atomic runtime remains unavailable"));
+    .catch(error => {
+      const diagnostic = payrollStartupDiagnostic(error);
+      logger.warn({ code: "PAYROLL_NATIVE_BOOTSTRAP_UNAVAILABLE", ...diagnostic },
+        "DEV Payroll atomic runtime remains unavailable: " + diagnostic.stage + " / " + diagnostic.reason);
+    });
 }
 
 if (!isDevelopmentEnvironment()) {
