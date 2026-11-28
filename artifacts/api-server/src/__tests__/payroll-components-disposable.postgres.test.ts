@@ -256,6 +256,12 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
   const read=(date:string)=>request("components/21?companyId=1&effectiveFrom="+date);
 
   async function bulkFixture(){
+    // Reuse the actual signed-session verifier and active-account lookup,
+    // not the legacy DEV test-session fallback, for bulk salary writes.
+    state.signedOnly=true;
+    vi.stubEnv("BIZPORTAL_SIGNED_OTP_ENABLED_DEV","true");
+    vi.stubEnv("BIZPORTAL_SESSION_SECRET",syntheticSecret);
+    signedCookie=cookie();
     await db.query(`INSERT INTO public.employees(id,company_id,first_name,last_name,salary,status)
       SELECT n,1,'Synthetic','Bulk',NULL,'active' FROM generate_series(101,118) n`);
     const ids=[21,...Array.from({length:18},(_,i)=>101+i)];
@@ -263,6 +269,28 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     return {effectiveFrom,confirm,expectedEmployeeIds:ids,employees:ids.map(employeeId=>({employeeId,...row}))};
   }
   const batchSave=(body:unknown,companyId=1)=>request("setup/complete-batch?companyId="+companyId,"PUT",body);
+  it("refuses legacy, absent, tampered, expired and revoked sessions before any bulk salary write",async()=>{
+    const data=await bulkFixture();
+    const valid=signedCookie;
+    signedCookie="";
+    expect((await batchSave(data)).status).toBe(401);
+    state.signedOnly=false;
+    expect((await batchSave(data)).status).toBe(401);
+    state.signedOnly=true;
+    // Mutate the first signature character (not padding-equivalent trailing bits).
+    const [payload,signature]=valid.split(".");
+    signedCookie=payload+"."+(signature[0]==="A"?"B":"A")+signature.slice(1);
+    expect((await batchSave(data)).status).toBe(401);
+    signedCookie=cookie(Date.now()-1000);
+    expect((await batchSave(data)).status).toBe(401);
+    signedCookie=valid;
+    await db.query("UPDATE public.users SET is_active=false WHERE id='fixture-admin'");
+    expect((await batchSave(data)).status).toBe(401);
+    await db.query("UPDATE public.users SET is_active=true WHERE id='fixture-admin'");
+    expect(await counts()).toEqual({profiles:0,deductions:0,items:0,journals:0,advances:0});
+    expect(state.shared).toBe(0);
+  });
+
   it("rehearses 19 employees and 95 deductions on restricted real PostgreSQL then rolls back",async()=>{
     const data=await bulkFixture();
     const r=await batchSave({...data,dryRun:true});
@@ -287,8 +315,9 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     expect((await batchSave({...data,employees:data.employees.slice(0,-1)})).status).toBe(400);
     expect((await batchSave({...data,employees:data.employees.map((e,i)=>i===0?{...e,kasbonDeduction:"1"}:e)})).status).toBe(409);
     expect((await batchSave(data,2)).status).toBe(409);
-    state.role="finance";expect((await batchSave(data)).status).toBe(403);
-    state.role="super_admin";
+    await db.query("UPDATE public.users SET role='finance' WHERE id='fixture-admin'");
+    expect((await batchSave(data)).status).toBe(403);
+    await db.query("UPDATE public.users SET role='super_admin' WHERE id='fixture-admin'");
     vi.stubEnv("PAYROLL_DEV_COMPONENTS_ENABLED","false");expect((await batchSave(data)).status).toBe(501);
     vi.stubEnv("PAYROLL_DEV_COMPONENTS_ENABLED","true");
     expect((await batchSave({...data,employees:data.employees.map((e,i)=>i===18?{...e,notes:"Synthetic forced failure"}:e)})).status).toBe(503);

@@ -14,12 +14,14 @@ import { validatePayrollBulkInput } from "./payroll-bulk-input";
 type ScopedRequest = Request & {
   payrollCompanyId?: number;
   payrollActor?: { role: string };
+  payrollSignedSession?: boolean;
 };
 
 export function registerPayrollBulkSetupRoutes(router: IRouter): void {
   router.put("/payroll/setup/complete-batch", async (req: ScopedRequest, res: Response): Promise<void> => {
     res.setHeader("Cache-Control","no-store");
     if(!isDevelopmentEnvironment()){res.status(404).json({message:"Pengisian massal hanya tersedia di DEV."});return;}
+    if(req.payrollSignedSession!==true){res.status(401).json({message:"Pengisian massal Payroll memerlukan sesi OTP email terverifikasi."});return;}
     if(!["owner","super_admin"].includes(req.payrollActor?.role?.toLowerCase()??"")){res.status(403).json({message:"Hanya Owner atau Super Admin."});return;}
     if (!canWriteDevPayrollComponents(req.payrollActor?.role)) {
       res.status(501).json({ message: "Pengisian massal Payroll DEV belum aktif." });
