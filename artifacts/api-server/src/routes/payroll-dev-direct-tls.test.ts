@@ -35,6 +35,32 @@ describe("dedicated Payroll DEV direct TLS", () => {
     vi.stubEnv("APP_ENV", "development");
     expect(() => createDedicatedPayrollPool(direct + "?" + query)).toThrow("PAYROLL_DEV_DIRECT_TLS_CONFIG_INVALID");
   });
+  it("pins the separate DEV approver direct CA without changing the reader identity",async()=>{
+    vi.stubEnv("APP_ENV","development");
+    const approver=direct.replace("bizportal_payroll_dev:","bizportal_payroll_approver_dev:");
+    expect(()=>createDedicatedPayrollPool(approver)).toThrow("PAYROLL_DEV_DIRECT_TLS_CONFIG_INVALID");
+    expect(()=>createDedicatedPayrollPool(direct,"bizportal_payroll_approver_dev")).toThrow("PAYROLL_DEV_DIRECT_TLS_CONFIG_INVALID");
+    const p=createDedicatedPayrollPool(approver+"?sslmode=verify-full","bizportal_payroll_approver_dev");
+    try{
+      const opts=(p as unknown as PgPoolInternals).options;
+      expect(opts.ssl).toMatchObject({rejectUnauthorized:true,servername:"db.xssrfshdrtdfupgqwfdw.supabase.co"});
+      expect(new X509Certificate((opts.ssl as EffectiveTls).ca!).ca).toBe(true);
+    }finally{await p.end();}
+    vi.stubEnv("APP_ENV","production");
+    expect(()=>createDedicatedPayrollPool(approver,"bizportal_payroll_approver_dev")).toThrow("PAYROLL_DEV_APPROVER_ENV_REQUIRED");
+  });
+  it("requires authenticated TLS and verified DEV approver session pooler",async()=>{
+    vi.stubEnv("APP_ENV","development");
+    const approver=pooler.replace("bizportal_payroll_dev.","bizportal_payroll_approver_dev.");
+    const p=createDedicatedPayrollPool(approver,"bizportal_payroll_approver_dev");
+    try{
+      const opts=(p as unknown as PgPoolInternals).options;
+      const client=new (p as unknown as PgPoolInternals).Client(opts);
+      expect(client.connectionParameters.ssl).toMatchObject({rejectUnauthorized:true,servername:"aws-1-ap-southeast-2.pooler.supabase.com"});
+    }finally{await p.end();}
+    expect(()=>createDedicatedPayrollPool(approver.replace("5432","6543"),"bizportal_payroll_approver_dev")).toThrow();
+    expect(()=>createDedicatedPayrollPool(approver.replace("sslmode=require","sslmode=disable"),"bizportal_payroll_approver_dev")).toThrow();
+  });
   it.each([
     ["development", pooler],
     ["development", "postgresql://fixture:fixture@127.0.0.1:5432/payroll_ci"],
