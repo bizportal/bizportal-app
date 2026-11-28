@@ -122,6 +122,10 @@ describe.skipIf(!enabled)("Super Admin approval, real disposable PostgreSQL and 
     expect(r.rows[0].status).toBe("reviewed");
     expect(r.rows[0].approved_at).not.toBeNull();
     expect(String(r.rows[0].notes)).toContain("[PAYROLL_SUPER_ADMIN_APPROVAL_V1]");
+    const preview=await fetch(base+"/api/payroll/runs/32/super-admin-approval-preview");
+    expect(preview.status).toBe(200);
+    expect(await preview.json()).toMatchObject({status:"reviewed",approvedSnapshotMatches:true,
+      readyForPayment:false,accountingPosted:false});
     expect((await post()).status).toBe(409);
   });
   it("rolls back the actual PostgreSQL transaction on a trigger error",async()=>{

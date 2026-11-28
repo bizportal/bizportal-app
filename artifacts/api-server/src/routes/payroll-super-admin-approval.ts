@@ -1,4 +1,4 @@
-import { PAYROLL_SUPER_ADMIN_APPROVAL_MARKER, payrollSuperAdminApprovalDigest } from "./payroll-super-admin-approval-receipt";
+import { PAYROLL_SUPER_ADMIN_APPROVAL_MARKER, payrollSuperAdminApprovalDigest, readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
 import type { IRouter, Request, Response } from "express";
 import type { PayrollDbClient } from "@workspace/db";
 import {
@@ -136,8 +136,12 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
         if(data.mismatchedItemIds.length)blockedReasons.push("PAYROLL_TOTALS_MISMATCH");
         if(!data.kasbonVerified)blockedReasons.push("KASBON_RESERVATIONS_INVALID");
         if(!enabled())blockedReasons.push("SUPER_ADMIN_APPROVAL_DISABLED");
+        const receipt=readPayrollSuperAdminApprovalReceipt(current.notes,current.approved_at,current.status);
+        const approvedSnapshotMatches=current.status==="reviewed" && current.posting_status==="pending"
+          && current.accounting_entry_id==null && current.payment_entry_id==null
+          && receipt?.digest===data.digest && data.canApproveData;
         res.setHeader("Cache-Control","no-store");
-        res.json({companyId,runId,status:current.status,approvedAt:current.approved_at??null,
+        res.json({companyId,runId,status:current.status,approvedAt:current.approved_at??null,approvedSnapshotMatches,
           canApprove:blockedReasons.length===0,blockedReasons,
           itemCount:data.itemCount,gross:data.gross,deductions:data.deductions,net:data.net,
           digest:data.digest,fullCoverage:data.fullCoverage,kasbonReservationVerified:data.kasbonVerified,

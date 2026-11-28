@@ -1,34 +1,75 @@
-import { createDedicatedPayrollPool, type PayrollDbClient } from "@workspace/db";
+import { createDedicatedPayrollPool, readSecret, type PayrollDbClient } from "@workspace/db";
 
 /**
- * Isolated future DEV Super Admin approval writer. Never reuse the legacy
- * bizportal_payroll_dev login, shared BizPortal pool or any PROD credential.
- * No role or credential is provisioned by this source-only adapter.
+ * Separate DEV Super Admin approval writer. A managed GCP secret is preferred;
+ * direct environment DSN remains supported for controlled local/CI tests.
+ * The pool always uses the canonical dedicated-role TLS policy.
  */
 const DEV_REF = "xssrfshdrtdfupgqwfdw";
 const LOGIN = "bizportal_payroll_approver_dev";
 let dedicated: ReturnType<typeof createDedicatedPayrollPool> | null = null;
 let connectedUrl: string | null = null;
+let managedSecret: { name: string; url: string } | null = null;
+
+function validateManagedApprovalUrl(raw: string, requireVerifiedTls = true): string | null {
+  let parsed: URL;
+  try { parsed = new URL(raw); } catch { return null; }
+  if (!["postgres:", "postgresql:"].includes(parsed.protocol) ||
+      parsed.pathname !== "/postgres" || (parsed.port !== "" && parsed.port !== "5432") ||
+      !parsed.password) return null;
+  let username: string;
+  try { username = decodeURIComponent(parsed.username); } catch { return null; }
+  const host = parsed.hostname.toLowerCase();
+  const direct = host === "db." + DEV_REF + ".supabase.co" && username === LOGIN;
+  const pooler = host.endsWith(".pooler.supabase.com") &&
+    /^aws-[0-9]+-[a-z0-9-]+$/.test(host.split(".")[0] ?? "") &&
+    username === LOGIN + "." + DEV_REF;
+  if (!direct && !pooler) return null;
+  const modes = parsed.searchParams.getAll("sslmode");
+  if (requireVerifiedTls
+    ? modes.length !== 1 || modes[0] !== "verify-full"
+    : modes.length > 1 || modes.some(mode => !["require", "verify-ca", "verify-full"].includes(mode))) return null;
+  for (const key of parsed.searchParams.keys()) if (key !== "sslmode") return null;
+  return raw;
+}
+
+/** Read GCP Secret Manager only when both DEV route and approval gates are on.
+ * No secret value is logged or cached unless its project, role, port and TLS
+ * transport have passed the exact same dedicated-connection contract.
+ */
+export async function prepareDevApprovalCredential(
+  secretReader: (secretName: string) => Promise<string> = readSecret,
+): Promise<boolean> {
+  if (process.env.APP_ENV !== "development" ||
+      process.env.PAYROLL_DEV_SUPER_ADMIN_ROUTE_MOUNT_ENABLED !== "true" ||
+      process.env.PAYROLL_DEV_SUPER_ADMIN_APPROVAL_ENABLED !== "true") return false;
+  const name = process.env.PAYROLL_APPROVAL_GCP_SECRET_NAME_DEV?.trim();
+  if (!name) return false;
+  if (process.env.PAYROLL_APPROVAL_DATABASE_URL_DEV?.trim())
+    throw Error("PAYROLL_DEV_APPROVAL_CREDENTIAL_SOURCE_AMBIGUOUS");
+  if (!/^bizportal-payroll-approver-dev(?:-[a-z0-9-]+)?$/.test(name))
+    throw Error("PAYROLL_DEV_APPROVAL_SECRET_NAME_INVALID");
+  const raw = (await secretReader(name)).trim();
+  if (!validateManagedApprovalUrl(raw))
+    throw Error("PAYROLL_DEV_APPROVAL_MANAGED_SECRET_INVALID");
+  if (dedicated && connectedUrl !== raw)
+    throw Error("PAYROLL_DEV_APPROVAL_DB_CHANGED_RESTART_REQUIRED");
+  if (managedSecret && (managedSecret.name !== name || managedSecret.url !== raw))
+    throw Error("PAYROLL_DEV_APPROVAL_SECRET_CHANGED_RESTART_REQUIRED");
+  managedSecret = { name, url: raw };
+  return true;
+}
 
 function approvalUrl(): string | null {
   if (process.env.APP_ENV !== "development") return null;
-  const raw = process.env.PAYROLL_APPROVAL_DATABASE_URL_DEV?.trim();
-  if (!raw) return null;
-  let url: URL;
-  try { url = new URL(raw); } catch { return null; }
-  if (!["postgres:", "postgresql:"].includes(url.protocol)) return null;
-  let username: string;
-  try { username = decodeURIComponent(url.username); } catch { return null; }
-  const host = url.hostname.toLowerCase();
-  const direct = host === "db." + DEV_REF + ".supabase.co" && username === LOGIN;
-  const pooler = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host) &&
-    username === LOGIN + "." + DEV_REF;
-  if (!(direct || pooler) || !url.password || url.pathname !== "/postgres" ||
-      (url.port !== "" && url.port !== "5432")) return null;
-  const modes=url.searchParams.getAll("sslmode");
-  if(modes.length>1||modes.some(m=>!["require","verify-ca","verify-full"].includes(m)))return null;
-  for(const key of url.searchParams.keys())if(key!=="sslmode")return null;
-  return raw;
+  const directCredential = process.env.PAYROLL_APPROVAL_DATABASE_URL_DEV?.trim();
+  const managedName = process.env.PAYROLL_APPROVAL_GCP_SECRET_NAME_DEV?.trim();
+  if (directCredential && managedName) return null;
+  if (managedName) {
+    const raw = managedSecret?.name === managedName ? managedSecret.url : null;
+    return raw ? validateManagedApprovalUrl(raw, true) : null;
+  }
+  return directCredential ? validateManagedApprovalUrl(directCredential, false) : null;
 }
 
 export function devApprovalDedicatedEnabled(): boolean {
@@ -53,5 +94,6 @@ export async function closeDevApprovalPool(): Promise<void> {
   const previous = dedicated;
   dedicated = null;
   connectedUrl = null;
+  managedSecret = null;
   if (previous) await previous.end();
 }

@@ -1,6 +1,8 @@
 import React from "react";
+import {PayrollPayslip,type PayslipItem} from "./PayrollPayslip";
 import { PayrollSetupPreview } from "./PayrollSetupPreview";
 import {PayrollDevApprovalPanel} from "./PayrollDevApprovalPanel";
+import {PayrollAccountingPostingPanel} from "./PayrollAccountingPostingPanel";
 import {PayrollLegacySalaryComparison} from "./PayrollLegacySalaryComparison";
 import {PayrollDailySourceReference} from "./PayrollDailySourceReference";
 import PayrollStandaloneComponents from "./payroll-components";
@@ -26,20 +28,7 @@ type PayrollRun = {
   integrityError?: string | null;
 };
 type PayrollItem = {
-  item: {
-    id: number;
-    employeeId: number;
-    baseSalary: string;
-    allowance: string;
-    grossSalary: string;
-    kasbonDeduction: string;
-    bpjsJhtEmployee: string;
-    bpjsKesEmployee: string;
-    pph21: string;
-    otherDeductions: string;
-    totalDeductions: string;
-    netSalary: string;
-  };
+  item: PayslipItem;
   employee: { firstName: string; lastName: string } | null;
 };
 type RunDetail = { run: PayrollRun; items: PayrollItem[]; integrityError?: string | null };
@@ -67,12 +56,14 @@ export default function PayrollWorkspace() {
   const [canEditItems, setCanEditItems] = useState(false);
   const [canPreviewSetup, setCanPreviewSetup] = useState(false);
   const [canReviewApproval,setCanReviewApproval]=useState(false);
+  const [canPostAccounting,setCanPostAccounting]=useState(false);
   const [canReviewComponents, setCanReviewComponents] = useState(false);
   const [showComponents, setShowComponents] = useState(false);
   const [previewSetupStatus, setPreviewSetupStatus] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedPayslip,setSelectedPayslip]=useState<PayrollItem|null>(null);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
@@ -98,12 +89,14 @@ export default function PayrollWorkspace() {
     setCanEditItems(false);
     setCanPreviewSetup(false);
     setCanReviewApproval(false);
+    setCanPostAccounting(false);
     setCanReviewComponents(false);
     setShowComponents(false);
     setPreviewSetupStatus(null);
     setEditingItemId(null);
     setEditValues({});
     setSelectedId(null);
+    setSelectedPayslip(null);
     setDetail(null);
     setError("");
     setNotice("");
@@ -112,7 +105,7 @@ export default function PayrollWorkspace() {
     setLoading(true);
     Promise.all([
       api<{ runs: PayrollRun[] }>(`/api/payroll/runs?companyId=${companyId}`),
-      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; canReviewApproval?: boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
+      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; canReviewApproval?: boolean; canPostAccounting?:boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
     ])
       .then(([{ runs: result }, capabilities]) => {
         if (cancelled) return;
@@ -121,6 +114,7 @@ export default function PayrollWorkspace() {
         setCanEditItems(capabilities.companyId === companyId && capabilities.canEditItems === true);
         setCanPreviewSetup(capabilities.companyId === companyId && capabilities.canPreviewSetup === true);
         setCanReviewApproval(capabilities.companyId===companyId&&capabilities.canReviewApproval===true);
+        setCanPostAccounting(capabilities.companyId===companyId&&capabilities.canPostAccounting===true);
         setCanReviewComponents(capabilities.companyId === companyId && capabilities.canReviewComponents === true);
         setPreviewSetupStatus(capabilities.companyId === companyId ? (capabilities.previewSetupStatus ?? null) : null);
       })
@@ -164,6 +158,7 @@ export default function PayrollWorkspace() {
   }
 
   const draft = detail?.run.status === "draft";
+  const paidItemCount = detail?.items.filter(({item})=>item.isPaid===true&&Boolean(item.paidAt)).length ?? 0;
   const statusCounts = {
     all: runs.length,
     draft: runs.filter((run) => run.status === "draft").length,
@@ -313,6 +308,7 @@ export default function PayrollWorkspace() {
                   {[[ "Item Gaji", totals.itemCount.toString() ], [ "Gaji Kotor", storedAmount(totals.gross) ], [ "Kasbon", storedAmount(totals.advances) ], [ "Gaji Bersih", storedAmount(totals.net) ]].map(([label, value]) =>
                     <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold">{value}</p></div>)}
                 </div>
+                <p role="status" className="text-xs text-muted-foreground">Pembayaran karyawan tercatat: {paidItemCount}/{detail.items.length}. Slip tersedia untuk karyawan yang status bayarnya sudah tercatat.</p>
                 {detail.items.length === 0 && <p role="status" className="text-sm text-muted-foreground">Belum ada item gaji tersimpan pada periode ini. Nominal belum dihitung, bukan Rp0. Jumlah karyawan aktif tersedia melalui pratinjau baca-saja.</p>}
                 {draft && <div className="flex flex-wrap gap-2">
                   <Button variant="outline" disabled title="Impor gaji master lama dinonaktifkan. Gunakan konfigurasi Gaji, Tunjangan dan Potongan serta pratinjau."><Users className="mr-2 h-4 w-4" />Muat Karyawan Aktif</Button>
@@ -343,6 +339,17 @@ export default function PayrollWorkspace() {
                     setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
                     setRuns(previous=>previous.map(r=>r.id===id&&r.companyId===scope?updated.run:r));
                   }}/>}
+                {detail.run.status==="reviewed" && detail.run.companyId===companyId && <PayrollAccountingPostingPanel
+                  key={companyId+":"+detail.run.id} companyId={companyId} runId={detail.run.id}
+                  canPostAccounting={canPostAccounting}
+                  onPosted={async()=>{
+                    const scope=companyId,id=detail.run.id;
+                    const updated=await api<RunDetail>(`/api/payroll/runs/${id}?companyId=${scope}`);
+                    if(updated.run.id!==id||updated.run.companyId!==scope)throw Error("Lingkup rincian tidak cocok.");
+                    setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
+                    setRuns(previous=>previous.map(r=>r.id===id&&r.companyId===scope?updated.run:r));
+                  }}/>}
+                {detail.run.status==="reviewed"&&!canPostAccounting&&<p role="status" className="rounded-md border border-amber-500/40 p-3 text-sm text-amber-700">Runtime jurnal akrual DEV khusus belum siap. Tidak ada jurnal atau pembayaran yang dibuat.</p>}
                 {draft && canReviewComponents && detail.run.companyId === companyId && <>
                   <PayrollLegacySalaryComparison companyId={companyId} runId={detail.run.id}/>
                   <PayrollDailySourceReference key={`${companyId}:${detail.run.id}`} year={detail.run.year} month={detail.run.month}/>
@@ -350,7 +357,7 @@ export default function PayrollWorkspace() {
                 <div className="overflow-x-auto"><table className="w-full text-left text-sm">
                   <thead><tr className="border-b"><th className="p-2">Karyawan</th><th className="p-2 text-right">Gaji Pokok</th><th className="p-2 text-right">Tunjangan</th><th className="p-2 text-right">Kasbon</th><th className="p-2 text-right">Bersih</th>{draft && canEditItems && <th className="p-2 text-right">Tindakan</th>}</tr></thead>
                   <tbody>{detail.items.map(({ item, employee }) =>
-                    <React.Fragment key={item.id}><tr className="border-b"><td className="p-2">{employee ? `${employee.firstName} ${employee.lastName}` : `ID ${item.employeeId}`}</td>
+                    <React.Fragment key={item.id}><tr className="border-b"><td className="p-2"><div className="flex flex-wrap items-center gap-2"><span>{employee ? `${employee.firstName} ${employee.lastName}` : `ID ${item.employeeId}`}</span>{item.isPaid===true&&item.paidAt&&<Button size="sm" variant="outline" onClick={()=>setSelectedPayslip({item,employee})}>Slip Gaji</Button>}</div></td>
                       <td className="p-2 text-right">{money(item.baseSalary)}</td><td className="p-2 text-right">{money(item.allowance)}</td>
                       <td className="p-2 text-right">{money(item.kasbonDeduction)}</td><td className="p-2 text-right font-medium">{money(item.netSalary)}</td>
                       {draft && canEditItems && <td className="p-2 text-right"><Button size="sm" variant="outline" disabled={busy} onClick={() => beginEditing(item)}>Edit</Button></td>}
@@ -365,7 +372,12 @@ export default function PayrollWorkspace() {
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditingItemId(null)}>Batal</Button></div>
                     </td></tr>}</React.Fragment>)}</tbody>
                 </table></div>
-                <p className="flex items-center gap-2 text-xs text-muted-foreground"><FileText className="h-4 w-4" />Pembuatan Draft hanya tersedia di DEV saat diizinkan server. Impor gaji master lama tidak tersedia; gunakan konfigurasi efektif dan pratinjau. Edit komponen hanya aktif di DEV. Persetujuan hanya melalui panel Super Admin DEV jika siap; pembayaran dan slip gaji masih dinonaktifkan.</p>
+                {selectedPayslip&&selectedPayslip.item.isPaid===true&&selectedPayslip.item.paidAt&&<PayrollPayslip
+                  companyName={activeCompany?.companyName??"Perusahaan"}
+                  employeeName={selectedPayslip.employee?`${selectedPayslip.employee.firstName} ${selectedPayslip.employee.lastName}`:`ID ${selectedPayslip.item.employeeId}`}
+                  period={`${String(detail.run.month).padStart(2,"0")}/${detail.run.year}`}
+                  item={selectedPayslip.item} onClose={()=>setSelectedPayslip(null)}/>}
+                <p className="flex items-center gap-2 text-xs text-muted-foreground"><FileText className="h-4 w-4" />Persetujuan satu kali dilakukan oleh Super Admin melalui OTP. Jurnal akrual tidak melakukan transfer bank. Slip gaji hanya tersedia setelah pembayaran karyawan tercatat melalui rekonsiliasi bank.</p>
               </>}
             </CardContent>
           </Card>
