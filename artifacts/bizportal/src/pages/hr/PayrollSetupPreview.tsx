@@ -7,10 +7,17 @@ type PreviewRow={employeeId:number;employeeName:string;gross:string|null;net:str
 type Preview={companyId:number;runId:number;year:number;month:number;employeeCount:number;
   configuredCount:number;missingSalaryCount:number;missingDeductionConfigCount:number;invalidCount:number;
   rows:PreviewRow[];readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false;
-  digest?:string;canApplySetup?:boolean};
+  digest?:string;canApplySetup?:boolean;applySetupStatus?:string};
 type Props={companyId:number;runId:number;year:number;month:number;onApplied?:()=>Promise<void>};
 const fmt=(v:string|null)=>v===null?"Belum tersedia":new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:2}).format(Number(v));
 const moneyValue=(v:unknown):v is string|null=>v===null||(typeof v==="string"&&/^[0-9]+(?:\.[0-9]{1,2})?$/.test(v)&&Number.isFinite(Number(v)));
+const applyStatusLabels:Record<string,string>={
+  signed_session_required:"Masuk kembali dengan OTP email untuk menerapkan Draft.",
+  role_not_allowed:"Hanya Owner atau Super Admin dapat menerapkan Draft.",
+  feature_disabled:"Penerapan Draft Payroll DEV belum diaktifkan.",
+  configuration_incomplete:"Lengkapi gaji, potongan, dan rencana kasbon sebelum menerapkan Draft.",
+  draft_not_clean:"Draft sudah berisi data atau tidak lagi bersih; tidak ada data yang akan ditimpa.",
+};
 const issues:Record<string,string>={
   STRUKTUR_GAJI_BELUM_ADA:"Struktur gaji belum ada",
   POTONGAN_BELUM_DIKONFIRMASI:"Potongan belum dikonfirmasi",
@@ -60,7 +67,7 @@ export function PayrollSetupPreview(props:Props){
       .finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;controller.abort();};
   },[attempt,companyId,runId,year,month]);
-  const applyReady=result!==null&&validPreview(result,props)&&result.canApplySetup===true&&
+  const applyReady=result!==null&&validPreview(result,props)&&result.canApplySetup===true&&result.applySetupStatus==="ready"&&
     typeof result.digest==="string"&&/^[0-9a-f]{64}$/.test(result.digest)&&
     result.employeeCount>0&&result.configuredCount===result.employeeCount&&
     !result.missingSalaryCount&&!result.missingDeductionConfigCount&&!result.invalidCount&&
@@ -110,6 +117,7 @@ export function PayrollSetupPreview(props:Props){
     {error&&<p role="alert" className="text-sm text-red-500">{error}</p>}
     {result&&result.companyId===companyId&&result.runId===runId&&result.year===year&&result.month===month&&<>
       <p role="status" className="text-sm">{result.configuredCount}/{result.employeeCount} karyawan memiliki struktur gaji efektif. {result.missingSalaryCount} belum memiliki struktur gaji; {result.missingDeductionConfigCount} belum lengkap potongannya.</p>
+      {!applyReady&&<p className="text-sm text-muted-foreground">{applyStatusLabels[result.applySetupStatus??""]??"Penerapan Draft belum siap. Muat ulang pratinjau setelah konfigurasi diverifikasi."}</p>}
       <div className="flex flex-wrap items-center gap-3">
         {applyReady&&
           <Button disabled={applying||loading} onClick={()=>void applySetup()}>{applying?"Menerapkan…":"Terapkan ke Draft Payroll"}</Button>}

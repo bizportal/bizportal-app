@@ -22,7 +22,7 @@ describe("PayrollSetupPreview read-only UI",()=>{
   });
   it("applies only an explicitly confirmed complete preview with its exact digest",async()=>{
     const verified={...payload,configuredCount:1,missingSalaryCount:0,missingDeductionConfigCount:0,
-      canApplySetup:true,digest:"a".repeat(64),
+      canApplySetup:true,applySetupStatus:"ready",digest:"a".repeat(64),
       rows:[{employeeId:21,employeeName:"QA Employee",gross:"5100000.00",net:"4450000.00",
         deductions:{kasbon_deduction:"500000.00"},issues:[]}]};
     const request=vi.fn(async(_url:string,opts?:RequestInit)=>({ok:true,json:async()=>opts?.method==="POST"?
@@ -49,6 +49,18 @@ describe("PayrollSetupPreview read-only UI",()=>{
     fireEvent.click(screen.getByRole("button",{name:"Tampilkan pratinjau"}));
     expect(await screen.findByText("QA Employee")).toBeTruthy();
     expect(screen.queryByRole("button",{name:"Terapkan ke Draft Payroll"})).toBeNull();
+  });
+  it("does not offer apply to legacy sessions even when the salary data is complete",async()=>{
+    const request=vi.fn(async()=>({ok:true,json:async()=>({...payload,configuredCount:1,
+      missingSalaryCount:0,missingDeductionConfigCount:0,canApplySetup:false,
+      applySetupStatus:"signed_session_required",digest:"a".repeat(64),
+      rows:[{employeeId:21,employeeName:"QA Employee",gross:"5000000.00",net:"5000000.00",deductions:{kasbon_deduction:"0.00"},issues:[]}]})}));
+    vi.stubGlobal("fetch",request);
+    render(<PayrollSetupPreview {...props}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Tampilkan pratinjau"}));
+    expect(await screen.findByText("Masuk kembali dengan OTP email untuk menerapkan Draft.")).toBeTruthy();
+    expect(screen.queryByRole("button",{name:"Terapkan ke Draft Payroll"})).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
   });
   it("does not render a foreign or materializable response",async()=>{
     const request=vi.fn(async()=>({ok:true,json:async()=>({...payload,companyId:2})}));vi.stubGlobal("fetch",request);
