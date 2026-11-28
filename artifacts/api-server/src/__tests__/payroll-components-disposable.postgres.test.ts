@@ -90,11 +90,11 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
       CREATE UNIQUE INDEX qa_once_per_month ON public.payroll_kasbon_auto_reservations(company_id,period,advance_id)
         WHERE state IN ('prepared','confirmed');
       CREATE UNIQUE INDEX qa_one_prepared ON public.payroll_kasbon_auto_reservations(company_id,advance_id) WHERE state='prepared';
-      CREATE FUNCTION public.qa_reject_reservation() RETURNS trigger LANGUAGE plpgsql AS $
+      CREATE FUNCTION public.qa_reject_reservation() RETURNS trigger LANGUAGE plpgsql AS $qa_reservation$
       BEGIN
         IF NEW.amount=123456 THEN RAISE EXCEPTION 'QA_RESERVATION_FAILURE'; END IF;
         RETURN NEW;
-      END $;
+      END $qa_reservation$;
       CREATE TRIGGER qa_reject_reservation BEFORE INSERT ON public.payroll_kasbon_auto_reservations
         FOR EACH ROW EXECUTE FUNCTION public.qa_reject_reservation();
       ALTER TABLE public.cash_advances ENABLE ROW LEVEL SECURITY;
