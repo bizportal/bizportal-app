@@ -2,8 +2,8 @@ import {loadAutoKasbonSources,type ScopedQuery} from "./payroll-kasbon-draft-db"
 import {overlayAutomaticKasbon,finalizeAutomaticKasbonPreview} from "./payroll-kasbon-draft-overlay";
 import {buildEffectiveSetupPreview,periodEnd,type EffectiveSalaryRow,type EffectiveDeductionRow} from "./payroll-setup-effective-preview";
 
-/** Port the original effective-dated GET projection, not its materialization writer.
- * The caller owns a single company-scoped read-only transaction. */
+/** Shared original effective-dated projection for preview and gated Draft apply.
+ * The caller owns a single company-scoped transaction; this loader never writes. */
 export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,companyId:number,runId:number){
   if(!Number.isSafeInteger(companyId)||companyId<1||!Number.isSafeInteger(runId)||runId<1)
     throw Error("INVALID_PAYROLL_PREVIEW_SCOPE");
@@ -32,6 +32,6 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
   const auto=overlayAutomaticKasbon(roster,deductions.rows as unknown as EffectiveDeductionRow[],
     sources.advances,sources.plans,sources.reservations,companyId,runId,year,month);
   const preview=finalizeAutomaticKasbonPreview(buildEffectiveSetupPreview(roster,auto.deductions,year,month),auto);
-  return {kind:"ok" as const,preview:{companyId,runId,year,month,...preview,readOnly:true as const,
+  return {kind:"ok" as const,allocations:auto.allocations,preview:{companyId,runId,year,month,...preview,readOnly:true as const,
     persisted:false as const,canMaterialize:false as const,readyForPayment:false as const}};
 }
