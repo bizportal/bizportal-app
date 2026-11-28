@@ -8,6 +8,7 @@ import { registerPayrollProdConnectionPreflightRoutes } from "./payroll-prod-con
 import {registerStandalonePayrollComponents,canReviewDevPayrollComponents,canWriteDevPayrollComponents} from "./payroll-standalone-components";
 import { registerPayrollKasbonAutoRoutes } from "./payroll-kasbon-automatic-routes";
 import {registerPayrollLegacySalaryComparisonRoutes} from "./payroll-legacy-salary-comparison";
+import { registerDevPayrollApproval, canReviewDevPayrollApproval } from "./payroll-dev-approval-mount";
 import { readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
 import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, type DevAuthUser } from "./dev-auth";
 
@@ -17,7 +18,7 @@ import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEn
  * DO NOT fabricate calculated or paid statuses from a reduced implementation.
  */
 const router: IRouter = Router();
-type PayrollRequest = Request & { payrollActor?: DevAuthUser; payrollCompanyId?: number };
+type PayrollRequest = Request & { payrollActor?: DevAuthUser; payrollCompanyId?: number; payrollSignedSession?: boolean };
 async function authorize(request: PayrollRequest, response: Response, next: NextFunction): Promise<void> {
   try {
     // BizPortal uses Supabase-exchanged application sessions in both DEV and PROD.
@@ -30,6 +31,7 @@ async function authorize(request: PayrollRequest, response: Response, next: Next
     const companyId = authorizePayrollCompany(actor, request.query.companyId);
     if (companyId === null) { response.status(403).json({ message: "Akses payroll perusahaan ditolak." }); return; }
     request.payrollActor = actor;
+    request.payrollSignedSession = session !== null && session !== undefined;
     request.payrollCompanyId = companyId;
     next();
   } catch (error) {
@@ -74,6 +76,7 @@ registerEffectiveSetupPreviewRoutes(router);
 registerStandalonePayrollComponents(router);
 registerPayrollKasbonAutoRoutes(router);
 registerPayrollLegacySalaryComparisonRoutes(router);
+registerDevPayrollApproval(router);
 // Port exact legacy read-only scoped PROD connection diagnostic; write paths remain disabled.
 registerPayrollProdConnectionPreflightRoutes(router);
 
@@ -136,8 +139,8 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
   }
 });
 
-// Calculate, approval, salary disbursement and journal posting are deliberately
-// absent from this adapter. Requests fail closed instead of mutating financial data.
+// Approval preview is DEV-only; approval itself is separately gated on the
+// selected run. Calculation, salary disbursement and posting remain closed.
 router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
   res.json({
     companyId: req.payrollCompanyId,
@@ -154,6 +157,7 @@ router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
     canEditComponents: canWriteDevPayrollComponents(req.payrollActor?.role),
     previewSetupStatus: payrollPreviewAvailability(req.payrollActor?.role),
     canCalculate: false,
+    canReviewApproval: canReviewDevPayrollApproval(req),
     canApprove: false,
     canPay: false,
   });

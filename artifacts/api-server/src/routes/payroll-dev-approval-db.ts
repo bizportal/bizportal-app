@@ -23,7 +23,11 @@ function approvalUrl(): string | null {
   const direct = host === "db." + DEV_REF + ".supabase.co" && username === LOGIN;
   const pooler = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host) &&
     username === LOGIN + "." + DEV_REF;
-  if (!(direct || pooler) || !url.password || !url.pathname || url.pathname === "/") return null;
+  if (!(direct || pooler) || !url.password || url.pathname !== "/postgres" ||
+      (url.port !== "" && url.port !== "5432")) return null;
+  const modes=url.searchParams.getAll("sslmode");
+  if(modes.length>1||modes.some(m=>!["require","verify-ca","verify-full"].includes(m)))return null;
+  for(const key of url.searchParams.keys())if(key!=="sslmode")return null;
   return raw;
 }
 
@@ -35,7 +39,7 @@ export function getDevApprovalPool() {
   const url = approvalUrl();
   if (!url) throw Error("PAYROLL_DEV_APPROVAL_DEDICATED_WRITER_REQUIRED");
   if (dedicated && connectedUrl !== url) throw Error("PAYROLL_DEV_APPROVAL_DB_CHANGED_RESTART_REQUIRED");
-  if (!dedicated) { dedicated = createDedicatedPayrollPool(url); connectedUrl = url; }
+  if (!dedicated) { dedicated = createDedicatedPayrollPool(url, LOGIN); connectedUrl = url; }
   return dedicated;
 }
 

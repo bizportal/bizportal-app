@@ -14,13 +14,22 @@ const DEV_HOST = "db.xssrfshdrtdfupgqwfdw.supabase.co";
  * Remove the accepted sslmode parameter before passing the CA to the driver.
  * Other connections, including shared BizPortal and PROD, remain unchanged.
  */
-export function payrollDedicatedConnectionConfig(connectionString: string, appEnv: string | undefined): Pick<PoolConfig, "connectionString" | "ssl"> {
+export type DevPayrollDirectRole = "bizportal_payroll_dev" | "bizportal_payroll_approver_dev";
+export function payrollDedicatedConnectionConfig(connectionString: string, appEnv: string | undefined,
+  role: DevPayrollDirectRole = "bizportal_payroll_dev"): Pick<PoolConfig, "connectionString" | "ssl"> {
+  if (role === "bizportal_payroll_approver_dev" && appEnv !== "development")
+    throw new Error("PAYROLL_DEV_APPROVER_ENV_REQUIRED");
   if (appEnv !== "development") return { connectionString };
   const u = new URL(connectionString);
-  if (u.hostname !== DEV_HOST) return { connectionString };
+  const approvalPooler = role === "bizportal_payroll_approver_dev" &&
+    /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(u.hostname);
+  if (u.hostname !== DEV_HOST && !approvalPooler) {
+    if (role === "bizportal_payroll_approver_dev") throw new Error("PAYROLL_DEV_APPROVER_HOST_INVALID");
+    return { connectionString };
+  }
   const modes = u.searchParams.getAll("sslmode");
   if (!["postgres:", "postgresql:"].includes(u.protocol) ||
-      decodeURIComponent(u.username) !== "bizportal_payroll_dev" ||
+      decodeURIComponent(u.username) !== (approvalPooler ? role + ".xssrfshdrtdfupgqwfdw" : role) ||
       (u.port !== "" && u.port !== "5432") || u.pathname !== "/postgres" ||
       modes.length > 1 || modes.some(m => !["require", "verify-ca", "verify-full"].includes(m))) {
     throw new Error("PAYROLL_DEV_DIRECT_TLS_CONFIG_INVALID");
@@ -33,6 +42,6 @@ export function payrollDedicatedConnectionConfig(connectionString: string, appEn
   u.searchParams.delete("sslmode");
   return {
     connectionString: u.toString(),
-    ssl: { ca: SUPABASE_CA, rejectUnauthorized: true, servername: DEV_HOST },
+    ssl: { ...(approvalPooler ? {} : { ca: SUPABASE_CA }), rejectUnauthorized: true, servername: u.hostname },
   };
 }
