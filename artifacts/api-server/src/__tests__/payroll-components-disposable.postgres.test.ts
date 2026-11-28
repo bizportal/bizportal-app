@@ -219,6 +219,7 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     vi.stubEnv("PAYROLL_DEV_KASBON_AUTO_WRITE_ENABLED","");
     vi.stubEnv("PAYROLL_DEV_SETUP_APPLY_ENABLED","");
     await db.query("TRUNCATE public.payroll_salary_profiles,public.payroll_deduction_settings,public.cash_advances,public.payroll_kasbon_auto_plans,public.payroll_kasbon_auto_reservations,public.payroll_items");
+    await db.query("DELETE FROM public.employees WHERE id BETWEEN 101 AND 118");
     await db.query("UPDATE public.payroll_runs SET status='draft',posting_status='pending',approved_at=NULL,accounting_entry_id=NULL,payment_entry_id=NULL,notes=NULL WHERE id IN(8,9)");
   });
   afterAll(async()=>{
@@ -253,6 +254,77 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
   }
   const save=(body:unknown=fixture,company=1,id=21)=>request("components/"+id+"?companyId="+company,"PUT",body);
   const read=(date:string)=>request("components/21?companyId=1&effectiveFrom="+date);
+
+  async function bulkFixture(){
+    // Reuse the actual signed-session verifier and active-account lookup,
+    // not the legacy DEV test-session fallback, for bulk salary writes.
+    state.signedOnly=true;
+    vi.stubEnv("BIZPORTAL_SIGNED_OTP_ENABLED_DEV","true");
+    vi.stubEnv("BIZPORTAL_SESSION_SECRET",syntheticSecret);
+    signedCookie=cookie();
+    await db.query(`INSERT INTO public.employees(id,company_id,first_name,last_name,salary,status)
+      SELECT n,1,'Synthetic','Bulk',NULL,'active' FROM generate_series(101,118) n`);
+    const ids=[21,...Array.from({length:18},(_,i)=>101+i)];
+    const {effectiveFrom,confirm,...row}=fixture;
+    return {effectiveFrom,confirm,expectedEmployeeIds:ids,employees:ids.map(employeeId=>({employeeId,...row}))};
+  }
+  const batchSave=(body:unknown,companyId=1)=>request("setup/complete-batch?companyId="+companyId,"PUT",body);
+  it("refuses legacy, absent, tampered, expired and revoked sessions before any bulk salary write",async()=>{
+    const data=await bulkFixture();
+    const valid=signedCookie;
+    signedCookie="";
+    expect((await batchSave(data)).status).toBe(401);
+    state.signedOnly=false;
+    expect((await batchSave(data)).status).toBe(401);
+    state.signedOnly=true;
+    // Mutate the first signature character (not padding-equivalent trailing bits).
+    const [payload,signature]=valid.split(".");
+    signedCookie=payload+"."+(signature[0]==="A"?"B":"A")+signature.slice(1);
+    expect((await batchSave(data)).status).toBe(401);
+    signedCookie=cookie(Date.now()-1000);
+    expect((await batchSave(data)).status).toBe(401);
+    signedCookie=valid;
+    await db.query("UPDATE public.users SET is_active=false WHERE id='fixture-admin'");
+    expect((await batchSave(data)).status).toBe(401);
+    await db.query("UPDATE public.users SET is_active=true WHERE id='fixture-admin'");
+    expect(await counts()).toEqual({profiles:0,deductions:0,items:0,journals:0,advances:0});
+    expect(state.shared).toBe(0);
+  });
+
+  it("rehearses 19 employees and 95 deductions on restricted real PostgreSQL then rolls back",async()=>{
+    const data=await bulkFixture();
+    const r=await batchSave({...data,dryRun:true});
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({companyId:1,savedEmployees:19,savedSalaryProfiles:19,savedDeductionSettings:95,
+      exactReadback:true,dryRun:true,persisted:false,appliedToPayroll:false,paid:false,posted:false,settledCashAdvance:false});
+    expect(await counts()).toEqual({profiles:0,deductions:0,items:0,journals:0,advances:0});
+    expect(state.shared).toBe(0);
+  });
+  it("commits one create-only full batch with exact readback and refuses overwrite",async()=>{
+    const data=await bulkFixture();
+    const r=await batchSave(data);
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({savedEmployees:19,exactReadback:true,persisted:true,netSalary:"94050000.00"});
+    expect(await counts()).toEqual({profiles:19,deductions:95,items:0,journals:0,advances:0});
+    expect((await read("2026-11-01")).data).toMatchObject({complete:true,summary:{net:"4950000.00"}});
+    expect((await batchSave(data)).status).toBe(409);
+    expect(await counts()).toEqual({profiles:19,deductions:95,items:0,journals:0,advances:0});
+  });
+  it("rejects incomplete, foreign, unauthorized and manual-kasbon batch and rolls back a late failure",async()=>{
+    const data=await bulkFixture();
+    expect((await batchSave({...data,employees:data.employees.slice(0,-1)})).status).toBe(400);
+    expect((await batchSave({...data,employees:data.employees.map((e,i)=>i===0?{...e,kasbonDeduction:"1"}:e)})).status).toBe(409);
+    expect((await batchSave(data,2)).status).toBe(409);
+    await db.query("UPDATE public.users SET role='finance' WHERE id='fixture-admin'");
+    expect((await batchSave(data)).status).toBe(403);
+    await db.query("UPDATE public.users SET role='super_admin' WHERE id='fixture-admin'");
+    vi.stubEnv("PAYROLL_DEV_COMPONENTS_ENABLED","false");expect((await batchSave(data)).status).toBe(501);
+    vi.stubEnv("PAYROLL_DEV_COMPONENTS_ENABLED","true");
+    expect((await batchSave({...data,employees:data.employees.map((e,i)=>i===18?{...e,notes:"Synthetic forced failure"}:e)})).status).toBe(503);
+    expect(await counts()).toEqual({profiles:0,deductions:0,items:0,journals:0,advances:0});
+    expect(state.shared).toBe(0);
+  });
+
   it("saves seven components atomically, then reads exact date without touching financial records",async()=>{
     expect((await save()).data).toMatchObject({componentsSaved:7,gross:"5100000.00",deductions:"150000.00",net:"4950000.00",
       appliedToPayroll:false,posted:false,paid:false,settledKasbon:false});
