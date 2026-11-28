@@ -47,6 +47,10 @@ export function centsToMoney(value:bigint):string {
   if(value<0n)throw Error("NEGATIVE_KASBON_AMOUNT");
   return `${value/100n}.${(value%100n).toString().padStart(2,"0")}`;
 }
+export function assertKasbonPrincipalBalance(amount:string,paid:string,settled:string,remaining:string):void {
+  const principal=moneyToCents(amount),cash=moneyToCents(paid),noncash=moneyToCents(settled),balance=moneyToCents(remaining);
+  if(principal!==cash+noncash+balance)throw Error("KASBON_BALANCE_MISMATCH");
+}
 export function payrollMonth(year:number,month:number):string {
   if(!Number.isSafeInteger(year)||year<2020||year>2100||
      !Number.isInteger(month)||month<1||month>12)throw Error("INVALID_PAYROLL_PERIOD");
