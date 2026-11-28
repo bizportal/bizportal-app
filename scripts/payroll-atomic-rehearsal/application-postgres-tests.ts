@@ -91,12 +91,23 @@ try{
  const version=(await admin.query('SHOW server_version')).rows[0].server_version;
  assert.match(version,/^16\./);console.log('POSTGRES',version,'FIXTURE_ONLY',true);
  for(const table of tables)await createFixtureTable(table);
- await admin.query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS checksum_hash text, ADD COLUMN IF NOT EXISTS previous_entry_id integer;
- CREATE UNIQUE INDEX ci_source_company ON accounting_entries(company_id,source,source_id);
+ // The canonical Drizzle schema already defines both journal integrity columns.
+ // Verify their exact types in this disposable database instead of adding duplicates.
+ const integrityColumns=(await admin.query(`
+   SELECT column_name,data_type FROM information_schema.columns
+   WHERE table_schema='public' AND table_name='accounting_entries'
+     AND column_name IN ('checksum_hash','previous_entry_id')
+   ORDER BY column_name
+ `)).rows;
+ assert.deepEqual(integrityColumns,[
+   {column_name:'checksum_hash',data_type:'text'},
+   {column_name:'previous_entry_id',data_type:'integer'},
+ ]);
+ await admin.query(`CREATE UNIQUE INDEX ci_source_company ON accounting_entries(company_id,source,source_id);
  CREATE TABLE journal_sequences(journal_prefix text,company_id integer,year integer,next_seq integer,PRIMARY KEY(journal_prefix,company_id,year));
  -- Actual CST-DEV has this legacy account_type field in addition to type;
  -- the canonical Drizzle schema omits it. Model that inspected column explicitly.
- ALTER TABLE chart_of_accounts ADD COLUMN IF NOT EXISTS account_type text;
+ ALTER TABLE chart_of_accounts ADD COLUMN account_type text;
  CREATE TABLE financial_periods(company_id integer,year integer,month integer,is_closed boolean,override_allowed boolean);
  CREATE TABLE ledger_events(id serial PRIMARY KEY,company_id integer,event_type text,period text,entry_id integer,ledger_entry_id bigint,actor text,payload jsonb);
  CREATE TABLE financial_outbox_events(id serial PRIMARY KEY,event_type text,payload jsonb,entry_id integer,company_id integer);
