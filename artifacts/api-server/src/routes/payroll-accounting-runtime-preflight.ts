@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { PayrollStartupDiagnosticError, payrollStartupReason, type PayrollStartupStage } from "./payroll-startup-diagnostic";
 
 /** Server-only, read-only structural gate. Does not acquire credentials, use
  * SET ROLE, repair DDL/ACLs, inspect salaries, bind HTTP or call a journal writer.
@@ -84,11 +85,13 @@ export async function verifyPayrollSettlementRuntime(pool: Pick<Pool, "connect">
   if (process.env.APP_ENV !== "development") throw Error("PAYROLL_RUNTIME_PREFLIGHT_DEV_ONLY");
   let client: PoolClient;
   try { client = await pool.connect(); }
-  catch { throw Error("PAYROLL_RUNTIME_PREFLIGHT_REJECTED"); }
+  catch (error) { throw new PayrollStartupDiagnosticError("PAYROLL_RUNTIME_PREFLIGHT_REJECTED", "db_connect", payrollStartupReason(error)); }
   let discard: Error | undefined;
+  let stage: PayrollStartupStage = "db_readonly_begin";
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await client.query("SET LOCAL statement_timeout = '8s'");
+    stage = "db_identity";
     const identities = await client.query<Identity>(`SELECT current_user AS actor,session_user AS login,
       rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolreplication,
       current_setting('transaction_read_only') AS read_only,current_setting('transaction_isolation') AS isolation,
@@ -107,6 +110,7 @@ export async function verifyPayrollSettlementRuntime(pool: Pick<Pool, "connect">
         identity.isolation !== "repeatable read" ||
         [identity.rolsuper,identity.rolbypassrls,identity.rolcreaterole,identity.rolcreatedb,
          identity.rolreplication,identity.schema_create,identity.alternate_role,identity.payout_write].some(v => v !== false)) fail();
+    stage = "db_catalog";
     const checks = await client.query<Check>(PAYROLL_SETTLEMENT_CATALOG_SQL, [JSON.stringify(PAYROLL_SETTLEMENT_TABLES.map(t => {
       if(process.env.PAYROLL_DEV_LEGACY_INSTALLMENT_LINK_ENABLED !== "true") return t;
       if(t.table === "payroll_cash_advance_allocations") return {...t,update:["id"],
@@ -123,13 +127,14 @@ export async function verifyPayrollSettlementRuntime(pool: Pick<Pool, "connect">
           r.sequence_access,r.select_policy,r.insert_policy,r.update_policy].some(v => v !== true) ||
           [r.owns_table,r.broad_update,r.destructive,r.forbidden_update].some(v => v !== false)) fail();
     }
+    stage = "db_rollback";
     await client.query("ROLLBACK");
     return Object.freeze({ structuralChecksPassed: true as const, checkedTables: expected.size, readOnly: true as const,
       runtimePostingTested: false as const, policySemanticsVerified: false as const });
-  } catch {
+  } catch (error) {
     try { await client.query("ROLLBACK"); }
     catch { discard = Error("PAYROLL_RUNTIME_PREFLIGHT_ROLLBACK_FAILED"); }
     // Do not expose SQL, DSN, raw errors, role names or catalog details over HTTP.
-    throw Error("PAYROLL_RUNTIME_PREFLIGHT_REJECTED");
+    throw new PayrollStartupDiagnosticError("PAYROLL_RUNTIME_PREFLIGHT_REJECTED", stage, payrollStartupReason(error));
   } finally { client.release(discard); }
 }

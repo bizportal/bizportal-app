@@ -87,6 +87,22 @@ describe("Payroll runtime structural preflight (no financial writes)", () => {
     await expect(verifyPayrollSettlementRuntime(f.pool)).rejects.toThrow(/^PAYROLL_RUNTIME_PREFLIGHT_REJECTED$/);
     expect(f.release).toHaveBeenCalledExactlyOnceWith(undefined);
   });
+  it.each([
+    ["28P01","auth_failed"],["ENETUNREACH","network_unreachable"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID","tls_verification_failed"],["untrusted-secret","unexpected"],
+  ])("preserves a safe connection diagnostic category",async(code,reason)=>{
+    const f=fixture();
+    f.connect.mockRejectedValueOnce(Object.assign(Error("fixture-private-connection-detail"),{code}));
+    await expect(verifyPayrollSettlementRuntime(f.pool)).rejects.toMatchObject({
+      message:"PAYROLL_RUNTIME_PREFLIGHT_REJECTED",stage:"db_connect",reason});
+    expect(f.query).not.toHaveBeenCalled();
+  });
+  it("distinguishes identity and catalog guard rejections",async()=>{
+    const a=fixture();a.identity.login="wrong";
+    await expect(verifyPayrollSettlementRuntime(a.pool)).rejects.toMatchObject({stage:"db_identity",reason:"rejected"});
+    const b=fixture();b.rows[0]!.rls_enabled=false;
+    await expect(verifyPayrollSettlementRuntime(b.pool)).rejects.toMatchObject({stage:"db_catalog",reason:"rejected"});
+  });
   it("discards a connection when rollback fails",async()=>{
     const f=fixture();f.query.mockRejectedValue(Error("synthetic broken connection"));
     await expect(verifyPayrollSettlementRuntime(f.pool)).rejects.toThrow(/^PAYROLL_RUNTIME_PREFLIGHT_REJECTED$/);

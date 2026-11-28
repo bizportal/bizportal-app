@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { bindDevPayrollAtomicHttpRuntime } from "./payroll-accounting-http";
 import type { TransactionBoundPayrollWriter } from "./payroll-accounting-transaction";
+import { PayrollStartupDiagnosticError, payrollStartupReason, type PayrollStartupStage } from "./payroll-startup-diagnostic";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const enabled = () => process.env.APP_ENV === "development" &&
@@ -24,8 +25,10 @@ export async function loadDevPayrollNativeArtifact(
   if (typeof artifactPath !== "string" || !isAbsolute(artifactPath) || !artifactPath.endsWith(".mjs") ||
       typeof expectedSha256 !== "string" || !/^[0-9a-f]{64}$/.test(expectedSha256))
     throw Error("PAYROLL_NATIVE_ARTIFACT_REJECTED");
+  let stage: PayrollStartupStage = "artifact_open";
   try {
     const file = await open(artifactPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    stage = "artifact_read";
     let bytes: Buffer;
     try {
       const stat = await file.stat();
@@ -41,9 +44,12 @@ export async function loadDevPayrollNativeArtifact(
       if (used !== stat.size) throw Error("FILE_CHANGED");
       bytes = buffer.subarray(0, used);
     } finally { await file.close(); }
+    stage = "artifact_hash";
     if (createHash("sha256").update(bytes).digest("hex") !== expectedSha256) throw Error("HASH_REJECTED");
     if (!enabled()) throw Error("GATE_CHANGED");
+    stage = "artifact_import";
     const loaded = await import(/* @vite-ignore */ "data:text/javascript;base64," + bytes.toString("base64"));
+    stage = "artifact_contract";
     if (!enabled() || loaded.nativeArtifactContract !== "payroll-native-accrual-artifact-v1" ||
         JSON.stringify(Object.keys(loaded).sort()) !== JSON.stringify(["PayrollJournalService", "nativeArtifactContract"]) ||
         loaded.PayrollJournalService?.transactionalAccrualVersion !== "payroll-accrual-atomic-v1" ||
@@ -51,9 +57,10 @@ export async function loadDevPayrollNativeArtifact(
         JSON.stringify(Object.keys(loaded.PayrollJournalService).sort()) !==
           JSON.stringify(["postAccrualJournal", "transactionalAccrualVersion"])) throw Error("EXPORT_REJECTED");
     return Object.freeze(loaded.PayrollJournalService);
-  } catch {
-    // Path, SQL, raw import errors and source bytes never go to an HTTP response.
-    throw Error("PAYROLL_NATIVE_ARTIFACT_REJECTED");
+  } catch (error) {
+    // Fixed diagnostic categories only; preserve the generic error contract.
+    throw new PayrollStartupDiagnosticError("PAYROLL_NATIVE_ARTIFACT_REJECTED", stage,
+      stage === "artifact_hash" ? "invalid_hash" : payrollStartupReason(error));
   }
 }
 

@@ -97,6 +97,22 @@ describe("DEV native Payroll startup assembly (external boundaries simulated)",(
   expect(state.ends).toBe(1);state.failBind=false;expect(await run()).toBe(true);
   expect(state.pools).toBe(2);expect(state.binds).toBe(2);expect(state.ends).toBe(1);
  });
+ it.each([
+  ["artifact","artifact"],["secret","gcp_secret_read"],["dsn","secret_dsn"],["bind","runtime_bind"],
+ ] as const)("identifies failed startup phase %s without exposing raw errors",async (fault,stage)=>{
+  if(fault==="artifact")state.failArtifact=true;
+  if(fault==="secret")state.failSecret=true;
+  if(fault==="dsn")state.url="postgresql://synthetic:fixture-secret@invalid.test/postgres";
+  if(fault==="bind")state.failBind=true;
+  try { await run(); throw Error("EXPECTED_FAILURE"); }
+  catch(error) {
+    expect(error).toMatchObject({message:"PAYROLL_NATIVE_BOOTSTRAP_UNAVAILABLE",stage});
+    const {payrollStartupDiagnostic}=await import("./payroll-startup-diagnostic");
+    const diagnostic=payrollStartupDiagnostic(error);
+    expect(diagnostic.stage).toBe(stage);
+    expect(JSON.stringify(diagnostic)).not.toMatch(/synthetic|fixture-secret|invalid.test|postgresql/);
+  }
+ });
  it("coalesces identical startup calls and rejects configuration replacement",async()=>{
   let resolve!:()=>void;state.wait=new Promise<void>(done=>{resolve=done;});
   const first=run(),second=run();await vi.waitFor(()=>expect(state.reads).toBe(1));

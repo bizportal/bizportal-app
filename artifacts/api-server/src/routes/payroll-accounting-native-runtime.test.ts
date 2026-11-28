@@ -72,6 +72,15 @@ describe("DEV native accrual artifact loader (synthetic byte fixture)", () => {
     const broken="throw Error('secret-not-to-reflect');\n"+source;
     await expect(loadDevPayrollNativeArtifact(await file(broken),hash(broken))).rejects.toThrow(/^PAYROLL_NATIVE_ARTIFACT_REJECTED$/);
   });
+  it("distinguishes missing file, digest and import failures without paths or source",async()=>{
+    await expect(loadDevPayrollNativeArtifact(join(directory,"missing.mjs"),hash(source)))
+      .rejects.toMatchObject({stage:"artifact_open",reason:"not_found"});
+    await expect(loadDevPayrollNativeArtifact(await file(source+"\n//tampered"),hash(source)))
+      .rejects.toMatchObject({stage:"artifact_hash",reason:"invalid_hash"});
+    const broken="throw Error('fixture-secret');\n"+source;
+    await expect(loadDevPayrollNativeArtifact(await file(broken),hash(broken)))
+      .rejects.toMatchObject({stage:"artifact_import",reason:"unexpected"});
+  });
   it("propagates failure of the existing permission preflight without retrying with another pool",async()=>{
     const path=await file();state.fail=true;
     await expect(bindDevPayrollNativeArtifactRuntime({artifactPath:path,expectedSha256:hash(source),pool:{connect:vi.fn()},
