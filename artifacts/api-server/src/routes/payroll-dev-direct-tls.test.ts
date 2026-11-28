@@ -61,6 +61,43 @@ describe("dedicated Payroll DEV direct TLS", () => {
     expect(()=>createDedicatedPayrollPool(approver.replace("5432","6543"),"bizportal_payroll_approver_dev")).toThrow();
     expect(()=>createDedicatedPayrollPool(approver.replace("sslmode=require","sslmode=disable"),"bizportal_payroll_approver_dev")).toThrow();
   });
+  it("uses the pinned CST-DEV CA for the actual settlement writer role",async()=>{
+    vi.stubEnv("APP_ENV","development");
+    const settlement=direct.replace("bizportal_payroll_dev:","bizportal_payroll_settlement_dev:")+"?sslmode=verify-full";
+    const p=createDedicatedPayrollPool(settlement,"bizportal_payroll_settlement_dev");
+    try{
+      const internals=p as unknown as PgPoolInternals;
+      const params=new internals.Client(internals.options).connectionParameters;
+      expect(params.user).toBe("bizportal_payroll_settlement_dev");
+      expect(params.ssl).toMatchObject({rejectUnauthorized:true,servername:params.host});
+      expect(new X509Certificate((params.ssl as EffectiveTls).ca!).fingerprint256)
+        .toBe("80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA");
+    }finally{await p.end();}
+    for(const denied of [
+      settlement.replace("verify-full","require"),
+      settlement.replace("verify-full","disable"),
+      settlement+"&sslrootcert=other.crt",
+      settlement+"&host=other.invalid",
+      settlement.replace("xssrfshdrtdfupgqwfdw","nzdweipzckfszczzqtuw"),
+      settlement.replace("bizportal_payroll_settlement_dev","bizportal_payroll_dev"),
+    ])expect(()=>createDedicatedPayrollPool(denied,"bizportal_payroll_settlement_dev")).toThrow();
+    expect(()=>createDedicatedPayrollPool(settlement)).toThrow();
+    vi.stubEnv("APP_ENV","production");
+    expect(()=>createDedicatedPayrollPool(settlement,"bizportal_payroll_settlement_dev")).toThrow("PAYROLL_DEV_SETTLEMENT_ENV_REQUIRED");
+  });
+  it.each(["5432","6543"])("keeps settlement pooler TLS verified on permitted port %s",async(port)=>{
+    vi.stubEnv("APP_ENV","development");
+    const settlement=pooler.replace("bizportal_payroll_dev.","bizportal_payroll_settlement_dev.")
+      .replace(":5432/",":"+port+"/").replace("sslmode=require","sslmode=verify-full");
+    const p=createDedicatedPayrollPool(settlement,"bizportal_payroll_settlement_dev");
+    try{
+      const internals=p as unknown as PgPoolInternals;
+      const params=new internals.Client(internals.options).connectionParameters;
+      expect(params.user).toBe("bizportal_payroll_settlement_dev.xssrfshdrtdfupgqwfdw");
+      expect(params.ssl).toMatchObject({rejectUnauthorized:true,servername:"aws-1-ap-southeast-2.pooler.supabase.com"});
+    }finally{await p.end();}
+    expect(()=>createDedicatedPayrollPool(settlement.replace("verify-full","require"),"bizportal_payroll_settlement_dev")).toThrow();
+  });
   it.each([
     ["development", pooler],
     ["development", "postgresql://fixture:fixture@127.0.0.1:5432/payroll_ci"],
