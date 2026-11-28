@@ -148,3 +148,15 @@ existing native patch writes its exact credit. Missing/invalid mappings remain
 blocked. No live configuration is created, and legacy installment gates remain.
 See `scripts/payroll-other-deductions/README.md` for current cases, changed
 artifact fingerprint, permission requirements and remaining release limits.
+
+### Hostinger DEV deployment packaging (PR #334 successor)
+
+The existing Hostinger preparation step packages the same pinned native artifact
+when `APP_ENV=development`. The release hash is independently grounded in the
+successful native CI run 46180664781. A mismatch fails the build, not the guard.
+The file is in `dist/payroll-native/native-accrual.mjs` (outside public assets).
+When the explicit artifact path is absent, the bundled runtime resolves this
+private file beside `index.mjs`. The explicit SHA256 environment pin, signed
+OTP, existing activation flags, managed GCP role and runtime preflight are still
+required. The build does not read secrets, enable flags, or connect to a database.
+PROD packaging skips the DEV artifact.

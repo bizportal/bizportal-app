@@ -1,6 +1,7 @@
 import path from "node:path";
 import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { packageHostingerPayrollNative } from "./payroll-native-runtime/package-hostinger.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
@@ -29,6 +30,9 @@ await rm(outputDir, { recursive: true, force: true });
 await mkdir(outputDir, { recursive: true });
 await cp(apiDist, outputDir, { recursive: true });
 await cp(webDist, path.join(outputDir, "public"), { recursive: true });
+const nativePayroll = await packageHostingerPayrollNative(outputDir);
+if (nativePayroll.packaged) console.log("Prepared private DEV Payroll native artifact:", nativePayroll);
+
 
 await writeFile(
   path.join(outputDir, "index.js"),

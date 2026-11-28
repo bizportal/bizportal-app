@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-const state=vi.hoisted(()=>({signed:true,url:"",events:[] as string[],failArtifact:false,failSecret:false,
+import {fileURLToPath} from "node:url";
+const state=vi.hoisted(()=>({signed:true,url:"",events:[] as string[],failArtifact:false,artifactPath:"",failSecret:false,
  failBind:false,wait:null as Promise<void>|null,reads:0,pools:0,ends:0,binds:0,artifactLoads:0}));
 vi.mock("@workspace/db",()=>({
  readSecret:async (_name:string)=>{state.events.push("secret");state.reads++;if(state.wait)await state.wait;
@@ -8,7 +9,8 @@ vi.mock("@workspace/db",()=>({
   return {connect:vi.fn(),end:async()=>{state.events.push("close");state.ends++;}};},
 }));
 vi.mock("./dev-auth",()=>({isSignedOtpDevEnabled:()=>state.signed}));
-vi.mock("./payroll-accounting-native-runtime",()=>({loadDevPayrollNativeArtifact:async()=>{
+vi.mock("./payroll-accounting-native-runtime",()=>({loadDevPayrollNativeArtifact:async(path:string)=>{
+ state.artifactPath=path;
  state.events.push("artifact");state.artifactLoads++;if(state.failArtifact)throw Error("synthetic-untrusted-artifact");
  return {transactionalAccrualVersion:"payroll-accrual-atomic-v1",postAccrualJournal:vi.fn()};
 }}));
@@ -18,7 +20,7 @@ vi.mock("./payroll-accounting-http",()=>({bindDevPayrollAtomicHttpRuntime:async(
 const direct="postgresql://bizportal_payroll_settlement_dev:synthetic-test-only@db.xssrfshdrtdfupgqwfdw.supabase.co:5432/postgres?sslmode=verify-full";
 const run=async()=> (await import("./payroll-accounting-bootstrap")).prepareDevPayrollAtomicRuntime();
 beforeEach(()=>{
- vi.resetModules();state.signed=true;state.url=direct;state.events.length=0;state.failArtifact=false;state.failSecret=false;state.failBind=false;
+ vi.resetModules();state.signed=true;state.url=direct;state.events.length=0;state.artifactPath="";state.failArtifact=false;state.failSecret=false;state.failBind=false;
  state.wait=null;state.reads=0;state.pools=0;state.ends=0;state.binds=0;state.artifactLoads=0;
  vi.stubEnv("PAYROLL_DEV_LEGACY_INSTALLMENT_LINK_ENABLED","false");
  vi.stubEnv("APP_ENV","development");vi.stubEnv("PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED","true");vi.stubEnv("PAYROLL_DEV_ATOMIC_POSTING_ENABLED","true");
@@ -70,6 +72,17 @@ describe("DEV native Payroll startup assembly (external boundaries simulated)",(
  it("accepts the exact project-suffixed Supavisor login without accepting unscoped users",async()=>{
   state.url="postgresql://bizportal_payroll_settlement_dev.xssrfshdrtdfupgqwfdw:synthetic-test-only@aws-0-ap-southeast-2.pooler.supabase.com:6543/postgres?sslmode=verify-full";
   expect(await run()).toBe(true);expect(state.binds).toBe(1);
+ });
+ it("uses the private bundled artifact when the deployment path is not configured",async()=>{
+  vi.stubEnv("PAYROLL_DEV_ATOMIC_NATIVE_ARTIFACT_PATH","");
+  expect(await run()).toBe(true);
+  expect(state.artifactPath).toBe(fileURLToPath(new URL("./payroll-native/native-accrual.mjs",import.meta.url)));
+ });
+ it("requires the independently configured hash even for the bundled path",async()=>{
+  vi.stubEnv("PAYROLL_DEV_ATOMIC_NATIVE_ARTIFACT_PATH","");
+  vi.stubEnv("PAYROLL_DEV_ATOMIC_NATIVE_SHA256","");
+  await expect(run()).rejects.toThrow("BOOTSTRAP_UNAVAILABLE");
+  expect(state.events).toEqual([]);
  });
  it("does not read GCP or construct a pool when artifact validation fails",async()=>{
   state.failArtifact=true;await expect(run()).rejects.toThrow(/^PAYROLL_NATIVE_BOOTSTRAP_UNAVAILABLE$/);
