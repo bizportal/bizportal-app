@@ -47,6 +47,11 @@ export function payrollDedicatedConnectionConfig(connectionString: string, appEn
   u.searchParams.delete("sslmode");
   return {
     connectionString: u.toString(),
-    ssl: { ...(writerPooler ? {} : { ca: SUPABASE_CA }), rejectUnauthorized: true, servername: u.hostname },
+    // Supabase requires its project root CA for verify-full on both direct
+    // and shared-pooler endpoints. The pooler is IPv4 reachable, but still
+    // uses the same project CA verification; relying on the Hostinger system
+    // trust store alone can fail the Settlement startup preflight.
+    ssl: { ...(settlement || !writerPooler ? { ca: SUPABASE_CA } : {}),
+      rejectUnauthorized: true, servername: u.hostname },
   };
 }
