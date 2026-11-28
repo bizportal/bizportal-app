@@ -14,7 +14,7 @@ import {registerPayrollLegacySalaryComparisonRoutes} from "./payroll-legacy-sala
 import {registerPayrollBulkSetupRoutes} from "./payroll-bulk-setup";
 import { registerDevPayrollApproval, canReviewDevPayrollApproval } from "./payroll-dev-approval-mount";
 import { readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
-import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, type DevAuthUser } from "./dev-auth";
+import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, isSignedOtpDevEnabled, type DevAuthUser } from "./dev-auth";
 
 /**
  * Standalone Payroll adapter: scoped reads and opt-in DEV-only Draft writes.
@@ -172,6 +172,11 @@ router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
       && (req.payrollActor?.role.toLowerCase() !== "owner" || req.payrollActor.companyId === req.payrollCompanyId)
       && payrollDedicatedEnabled(),
     canReviewApproval: canReviewDevPayrollApproval(req),
+    canRegisterFinancialPeriod: process.env.APP_ENV === "development"
+      && process.env.PAYROLL_DEV_FINANCIAL_SETUP_ENABLED === "true"
+      && !!process.env.PAYROLL_DEV_FINANCIAL_SETUP_ALLOWED_ORIGIN?.trim()
+      && isSignedOtpDevEnabled() && req.payrollSignedSession === true
+      && req.payrollActor?.role === "super_admin" && payrollDedicatedEnabled(),
     canPostAccounting: isDevelopmentEnvironment()
       && req.payrollActor?.role.toLowerCase() === "super_admin"
       && req.payrollSignedSession === true && payrollAtomicAccountingReady(),
