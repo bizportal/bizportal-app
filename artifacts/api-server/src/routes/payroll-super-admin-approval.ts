@@ -20,6 +20,7 @@ import {
 import { isDevelopmentEnvironment } from "./dev-auth";
 import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview";
 import { verifyKasbonReviewLedger } from "./payroll-kasbon-hr-review-guard";
+import {payrollDevReaderSafeReason} from "./payroll-dev-reader-safe-error";
 
 /**
  * One approval by an authenticated Super Admin, with a durable receipt in the
@@ -46,7 +47,7 @@ const actorAllowed = (req: ScopedRequest): boolean =>
   req.payrollActor?.role?.trim().toLowerCase() === "super_admin" &&
   Boolean(String(req.payrollActor?.id ?? "").trim()) &&
   Boolean(String(req.payrollActor?.email ?? "").trim());
-// Route remains UNMOUNTED. DEV uses its existing dedicated, project-pinned
+// Canonical DEV mount requires a verified signed OTP actor. DEV uses a separate, project-pinned
 // Payroll login; PROD retains the pre-existing NOLOGIN scoped-role adapter.
 // All approval writes fail closed unless their environment-specific opt-in is true.
 const enabled = (): boolean => isDevelopmentEnvironment()
@@ -142,7 +143,7 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           digest:data.digest,fullCoverage:data.fullCoverage,kasbonReservationVerified:data.kasbonVerified,
           readyForPayment:false,accountingPosted:false});
       }catch(error){
-        req.log?.error?.({error,companyId,runId},"Super Admin Payroll approval preview failed");
+        req.log?.error?.({reason:payrollDevReaderSafeReason(error),companyId,runId},"Super Admin Payroll approval preview failed");
         res.status(503).json({message:"Pratinjau persetujuan Payroll gagal."});
       }
     });
@@ -220,7 +221,7 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           readyForPayment:false,accountingPosted:false,paid:false});
       }catch(error){
         if(started&&client)try{await client.query("ROLLBACK");}catch{}
-        req.log?.error?.({error,companyId,runId},"Super Admin Payroll approval rolled back");
+        req.log?.error?.({reason:payrollDevReaderSafeReason(error),companyId,runId},"Super Admin Payroll approval rolled back");
         res.status(503).json({message:"Persetujuan gagal; transaksi dibatalkan tanpa jurnal atau pembayaran."});
       }finally{client?.release();}
     });
