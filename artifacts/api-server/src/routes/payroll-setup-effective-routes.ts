@@ -182,6 +182,15 @@ export function registerEffectiveSetupPreviewRoutes(router:IRouter):void{
       await setPayrollCompanyScope(client,companyId);
       stage="read_preview";
       const result=await loadEffectivePayrollSetupPreview((sql,args)=>client!.query(sql,args),companyId,runId);
+      let applyReady=false;
+      if(result.kind==="ok"&&canApplyEffectiveSetup(req.payrollActor?.role)&&completeSetup(result)){
+        const run=await client.query(`SELECT id FROM public.payroll_runs WHERE company_id=$1 AND id=$2
+          AND status='draft' AND posting_status='pending' AND approved_at IS NULL
+          AND accounting_entry_id IS NULL AND payment_entry_id IS NULL`,[companyId,runId]);
+        const items=await client.query("SELECT id FROM public.payroll_items WHERE run_id=$1 LIMIT 1",[runId]);
+        const held=await client.query("SELECT id FROM public.payroll_kasbon_auto_reservations WHERE company_id=$1 AND run_id=$2 LIMIT 1",[companyId,runId]);
+        applyReady=run.rowCount===1&&!items.rowCount&&!held.rowCount;
+      }
       stage="commit";
       await client.query("COMMIT");started=false;
       if(result.kind==="missing"){
@@ -190,7 +199,7 @@ export function registerEffectiveSetupPreviewRoutes(router:IRouter):void{
       if(result.kind==="not_draft"){
         res.status(409).json({message:"Pratinjau konfigurasi hanya tersedia pada periode Draft."});return;
       }
-      res.json({...result.preview,digest:setupDigest(result),canApplySetup:canApplyEffectiveSetup(req.payrollActor?.role)&&completeSetup(result)});
+      res.json({...result.preview,digest:setupDigest(result),canApplySetup:applyReady});
     }catch(error){
       if(started&&client)try{await client.query("ROLLBACK");}catch{}
       const previewFailureReason=payrollDevReaderSafeReason(error);
