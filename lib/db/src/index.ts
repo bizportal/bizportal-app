@@ -2,7 +2,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import * as schema from "./schema";
 import { resolveDatabaseUrl } from "./connection";
-import { payrollDedicatedConnectionConfig } from "./payroll-dev-direct-tls";
+import { payrollDedicatedConnectionConfig, type DevPayrollDirectRole } from "./payroll-dev-direct-tls";
 
 const { Pool } = pg;
 
@@ -85,10 +85,10 @@ export type PayrollDbQueryResult = import("pg").QueryResult;
 /** Dedicated DEV Payroll connection with a restricted PostgreSQL role.
  * Never use this credential for the general BizPortal application pool.
  */
-export function createDedicatedPayrollPool(connectionString: string): InstanceType<typeof Pool> {
+export function createDedicatedPayrollPool(connectionString: string, devRole: DevPayrollDirectRole = "bizportal_payroll_dev"): InstanceType<typeof Pool> {
   return new Pool({
-    ...payrollDedicatedConnectionConfig(connectionString, process.env.APP_ENV),
-    application_name: "bizportal-payroll-dev",
+    ...payrollDedicatedConnectionConfig(connectionString, process.env.APP_ENV, devRole),
+    application_name: devRole === "bizportal_payroll_approver_dev" ? "bizportal-payroll-approver-dev" : "bizportal-payroll-dev",
     max: 2,
     idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,
