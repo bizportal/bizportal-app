@@ -419,7 +419,7 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     const run=(await db.query("SELECT status,posting_status,approved_at,notes,accounting_entry_id,payment_entry_id FROM public.payroll_runs WHERE id=8")).rows[0];
     expect(run).toMatchObject({status:"reviewed",posting_status:"pending",accounting_entry_id:null,payment_entry_id:null});
     expect(run.approved_at).not.toBeNull();
-    const receipts=String(run.notes).split("\\n").filter((line:string)=>line.startsWith("[PAYROLL_SUPER_ADMIN_APPROVAL_V1] "));
+    const receipts=String(run.notes).split("\n").filter((line:string)=>line.startsWith("[PAYROLL_SUPER_ADMIN_APPROVAL_V1] "));
     expect(receipts).toHaveLength(1);
     expect(JSON.parse(receipts[0].slice("[PAYROLL_SUPER_ADMIN_APPROVAL_V1] ".length))).toMatchObject({actorId:"fixture-admin",actorEmail:"fixture-admin@example.invalid",digest:d});
     expect(await counts()).toEqual({profiles:1,deductions:5,items:1,journals:0,advances:3});
