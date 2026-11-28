@@ -1,5 +1,6 @@
 import React from "react";
 import { PayrollSetupPreview } from "./PayrollSetupPreview";
+import {PayrollDevApprovalPanel} from "./PayrollDevApprovalPanel";
 import {PayrollLegacySalaryComparison} from "./PayrollLegacySalaryComparison";
 import {PayrollDailySourceReference} from "./PayrollDailySourceReference";
 import PayrollStandaloneComponents from "./payroll-components";
@@ -65,6 +66,7 @@ export default function PayrollWorkspace() {
   const [canCreateDraft, setCanCreateDraft] = useState(false);
   const [canEditItems, setCanEditItems] = useState(false);
   const [canPreviewSetup, setCanPreviewSetup] = useState(false);
+  const [canReviewApproval,setCanReviewApproval]=useState(false);
   const [canReviewComponents, setCanReviewComponents] = useState(false);
   const [showComponents, setShowComponents] = useState(false);
   const [previewSetupStatus, setPreviewSetupStatus] = useState<string | null>(null);
@@ -95,6 +97,7 @@ export default function PayrollWorkspace() {
     setCanCreateDraft(false);
     setCanEditItems(false);
     setCanPreviewSetup(false);
+    setCanReviewApproval(false);
     setCanReviewComponents(false);
     setShowComponents(false);
     setPreviewSetupStatus(null);
@@ -109,7 +112,7 @@ export default function PayrollWorkspace() {
     setLoading(true);
     Promise.all([
       api<{ runs: PayrollRun[] }>(`/api/payroll/runs?companyId=${companyId}`),
-      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
+      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; canReviewApproval?: boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
     ])
       .then(([{ runs: result }, capabilities]) => {
         if (cancelled) return;
@@ -117,6 +120,7 @@ export default function PayrollWorkspace() {
         setCanCreateDraft(capabilities.companyId === companyId && capabilities.canCreateDraft === true);
         setCanEditItems(capabilities.companyId === companyId && capabilities.canEditItems === true);
         setCanPreviewSetup(capabilities.companyId === companyId && capabilities.canPreviewSetup === true);
+        setCanReviewApproval(capabilities.companyId===companyId&&capabilities.canReviewApproval===true);
         setCanReviewComponents(capabilities.companyId === companyId && capabilities.canReviewComponents === true);
         setPreviewSetupStatus(capabilities.companyId === companyId ? (capabilities.previewSetupStatus ?? null) : null);
       })
@@ -281,7 +285,7 @@ export default function PayrollWorkspace() {
                 )}
               </TabsList>
             </Tabs>
-            <p className="text-xs text-muted-foreground">Filter hanya menampilkan status asli dari database. Persetujuan, pembayaran, dan ekspor belum diaktifkan.</p>
+            <p className="text-xs text-muted-foreground">Filter hanya menampilkan status asli dari database. Persetujuan DEV memerlukan konfigurasi khusus; pembayaran dan ekspor belum diaktifkan.</p>
           </CardContent>
         </Card>
         <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
@@ -330,6 +334,15 @@ export default function PayrollWorkspace() {
                   if(updated.run.id!==id||updated.run.companyId!==scope)throw Error("Lingkup rincian tidak cocok.");
                   setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
                 }} />}
+                {draft && canReviewApproval && detail.run.companyId===companyId && <PayrollDevApprovalPanel
+                  key={companyId+":"+detail.run.id} companyId={companyId} runId={detail.run.id}
+                  onApproved={async()=>{
+                    const scope=companyId,id=detail.run.id;
+                    const updated=await api<RunDetail>(`/api/payroll/runs/${id}?companyId=${scope}`);
+                    if(updated.run.id!==id||updated.run.companyId!==scope)throw Error("Lingkup rincian tidak cocok.");
+                    setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
+                    setRuns(previous=>previous.map(r=>r.id===id&&r.companyId===scope?updated.run:r));
+                  }}/>}
                 {draft && canReviewComponents && detail.run.companyId === companyId && <>
                   <PayrollLegacySalaryComparison companyId={companyId} runId={detail.run.id}/>
                   <PayrollDailySourceReference key={`${companyId}:${detail.run.id}`} year={detail.run.year} month={detail.run.month}/>
@@ -352,7 +365,7 @@ export default function PayrollWorkspace() {
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditingItemId(null)}>Batal</Button></div>
                     </td></tr>}</React.Fragment>)}</tbody>
                 </table></div>
-                <p className="flex items-center gap-2 text-xs text-muted-foreground"><FileText className="h-4 w-4" />Pembuatan Draft hanya tersedia di DEV saat diizinkan server. Impor gaji master lama tidak tersedia; gunakan konfigurasi efektif dan pratinjau. Edit komponen hanya aktif di DEV. Perhitungan kasbon otomatis, persetujuan, pembayaran, dan slip gaji masih dinonaktifkan.</p>
+                <p className="flex items-center gap-2 text-xs text-muted-foreground"><FileText className="h-4 w-4" />Pembuatan Draft hanya tersedia di DEV saat diizinkan server. Impor gaji master lama tidak tersedia; gunakan konfigurasi efektif dan pratinjau. Edit komponen hanya aktif di DEV. Persetujuan hanya melalui panel Super Admin DEV jika siap; pembayaran dan slip gaji masih dinonaktifkan.</p>
               </>}
             </CardContent>
           </Card>
