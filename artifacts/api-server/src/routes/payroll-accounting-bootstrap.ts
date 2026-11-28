@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createDedicatedPayrollPool, readSecret } from "@workspace/db";
 import { isSignedOtpDevEnabled } from "./dev-auth";
 import { loadDevPayrollNativeArtifact } from "./payroll-accounting-native-runtime";
@@ -20,7 +21,10 @@ function rejected(): never { throw Error("PAYROLL_NATIVE_BOOTSTRAP_UNAVAILABLE")
 
 function configuration() {
   const secretName = process.env.PAYROLL_SETTLEMENT_GCP_SECRET_NAME_DEV?.trim();
-  const artifactPath = process.env.PAYROLL_DEV_ATOMIC_NATIVE_ARTIFACT_PATH?.trim();
+  // Hostinger packages the verified artifact beside the bundled index.mjs.
+  // The separately configured expected SHA and all existing DEV gates remain mandatory.
+  const artifactPath = process.env.PAYROLL_DEV_ATOMIC_NATIVE_ARTIFACT_PATH?.trim() ||
+    fileURLToPath(new URL("./payroll-native/native-accrual.mjs", import.meta.url));
   const digest = process.env.PAYROLL_DEV_ATOMIC_NATIVE_SHA256?.trim();
   const origin = process.env.PAYROLL_DEV_ATOMIC_ALLOWED_ORIGIN?.trim();
   if (!secretName || !/^bizportal-payroll-settlement-dev(?:-[a-z0-9-]+)?$/.test(secretName) ||
