@@ -60,12 +60,13 @@ export function PayrollSetupPreview(props:Props){
       .finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;controller.abort();};
   },[attempt,companyId,runId,year,month]);
+  const applyReady=result!==null&&validPreview(result,props)&&result.canApplySetup===true&&
+    typeof result.digest==="string"&&/^[0-9a-f]{64}$/.test(result.digest)&&
+    result.employeeCount>0&&result.configuredCount===result.employeeCount&&
+    !result.missingSalaryCount&&!result.missingDeductionConfigCount&&!result.invalidCount&&
+    result.rows.every(r=>r.net!==null&&r.issues.length===0);
   async function applySetup(){
-    if(applying||loading||!result||!validPreview(result,props)||result.canApplySetup!==true||
-      typeof result.digest!=="string"||!/^[0-9a-f]{64}$/.test(result.digest)||
-      result.employeeCount<1||result.configuredCount!==result.employeeCount||
-      result.missingSalaryCount||result.missingDeductionConfigCount||result.invalidCount||
-      result.rows.some(r=>r.net===null||r.issues.length>0))return;
+    if(applying||loading||!result||!applyReady)return;
     if(!window.confirm("Terapkan konfigurasi terverifikasi untuk semua karyawan ke Draft kosong? Kasbon hanya direservasi; tidak ada pembayaran atau pelunasan."))return;
     setApplying(true);setError("");setNotice("");
     try{
@@ -102,7 +103,7 @@ export function PayrollSetupPreview(props:Props){
   return <section aria-label="Pratinjau gaji dan kasbon" className="space-y-3 rounded-md border p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h3 className="font-semibold">Pratinjau Gaji &amp; Kasbon</h3>
-        <p className="text-xs text-muted-foreground">DEV · Baca-saja. Tidak menyimpan potongan, tidak mengubah saldo kasbon dan tidak membayar gaji.</p></div>
+        <p className="text-xs text-muted-foreground">Pratinjau DEV · Baca-saja. Penerapan Draft merupakan tindakan terpisah; tidak mengurangi saldo kasbon atau membayar gaji.</p></div>
       <Button variant="outline" disabled={loading||applying} onClick={()=>setAttempt(n=>n+1)}>{loading?"Memuat pratinjau…":result?"Muat ulang pratinjau":"Tampilkan pratinjau"}</Button>
     </div>
     {notice&&<p role="status" className="text-sm">{notice}</p>}
@@ -110,7 +111,7 @@ export function PayrollSetupPreview(props:Props){
     {result&&result.companyId===companyId&&result.runId===runId&&result.year===year&&result.month===month&&<>
       <p role="status" className="text-sm">{result.configuredCount}/{result.employeeCount} karyawan memiliki struktur gaji efektif. {result.missingSalaryCount} belum memiliki struktur gaji; {result.missingDeductionConfigCount} belum lengkap potongannya.</p>
       <div className="flex flex-wrap items-center gap-3">
-        {result.canApplySetup===true&&typeof result.digest==="string"&&/^[0-9a-f]{64}$/.test(result.digest)&&
+        {applyReady&&
           <Button disabled={applying||loading} onClick={()=>void applySetup()}>{applying?"Menerapkan…":"Terapkan ke Draft Payroll"}</Button>}
         <Button variant="outline" onClick={downloadBlankTemplate}>Unduh template gaji &amp; potongan (kosong)</Button>
         <p className="text-xs text-muted-foreground">Hanya file CSV lokal; semua nominal sengaja dikosongkan. Tidak mengunggah atau menyimpan data ke Payroll.</p>
