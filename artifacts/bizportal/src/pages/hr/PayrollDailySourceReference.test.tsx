@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import {previewDailySourcePaste} from "./payroll-daily-source-paste";
 import {PayrollDailySourceReference} from "./PayrollDailySourceReference";
 const head="NO\tNAMA\tUANG MAKAN\tHari Kerja\tPERSENTASE\tTotal Salary";
@@ -29,9 +29,12 @@ describe("read-only daily salary source paste",()=>{
     fireEvent.change(screen.getByRole("textbox",{name:"Sumber tarif harian"}),{target:{value:head+"\n1\tFixture UI\t1000\t26\t100\t2600"}});
     fireEvent.click(screen.getByRole("button",{name:"Periksa Sumber Gaji"}));
     expect(screen.getByRole("status").textContent).toContain("1 rumus cocok");
-    expect(screen.getByText(/Fixture UI/)).toBeTruthy();
+    const table=screen.getByRole("table");
+    expect(within(table).getByRole("cell",{name:"#2 Fixture UI"})).toBeTruthy();
+    expect(within(table).getByRole("cell",{name:"Rumus cocok"})).toBeTruthy();
     expect(request).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole("textbox",{name:"Sumber tarif harian"}),{target:{value:head}});
+    expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/Fixture UI/)).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
   });
