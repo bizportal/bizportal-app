@@ -44,6 +44,7 @@ import {
   SlidersHorizontal,
   Link2,
   Lock,
+  Clock,
   Brain,
   Trophy,
   Store,
