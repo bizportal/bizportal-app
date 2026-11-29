@@ -2,6 +2,7 @@ import app from "./app";
 import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
+import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
 import { logger } from "./lib/logger";
 import { shouldRunReconciliationSchedulers } from "./lib/reconciliation/backgroundSchedulerPolicy";
 import { runFleetAutoReminderSweep } from "./lib/fleet-wa-reminder";
@@ -82,10 +83,15 @@ if (process.env.APP_ENV === "development" &&
 
 // Optional DEV assembly reuses existing GCP custody, a release-pinned accrual
 // artifact and a dedicated settlement pool. No flags means no secret/DB work.
+// Log only booleans so a skipped guard can be distinguished from a failed secret read.
+const payrollAtomicGate = readPayrollAtomicStartupGate();
+if (payrollAtomicGate.appEnvDevelopment ||
+    payrollAtomicGate.atomicRouteMountEnabled ||
+    payrollAtomicGate.atomicPostingEnabled) {
+  logger.info(payrollAtomicGate, "DEV Payroll atomic startup gate");
+}
 // Failure preserves liveness and leaves the financial HTTP runtime unbound.
-if (process.env.APP_ENV === "development" &&
-    process.env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED === "true" &&
-    process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED === "true") {
+if (payrollAtomicGate.bootstrapAttempted) {
   void prepareDevPayrollAtomicRuntime()
     .then(prepared => logger.info({ prepared }, "DEV Payroll atomic runtime readiness"))
     .catch(error => {
