@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   attendanceIsPayrollEligible,
+  payrollAttendanceFeatureFlagEnabled,
   validAttendanceDate,
   validateAttendanceInput,
 } from "./payroll-attendance";
 
 describe("DEV Payroll attendance input contract", () => {
+  it("defaults the attendance feature on for DEV deployments and keeps an explicit kill switch", () => {
+    expect(payrollAttendanceFeatureFlagEnabled({})).toBe(true);
+    expect(payrollAttendanceFeatureFlagEnabled({ PAYROLL_DEV_ATTENDANCE_ENABLED: "true" })).toBe(true);
+    expect(payrollAttendanceFeatureFlagEnabled({ PAYROLL_DEV_ATTENDANCE_ENABLED: "false" })).toBe(false);
+    expect(payrollAttendanceFeatureFlagEnabled({ PAYROLL_DEV_ATTENDANCE_ENABLED: " FALSE " })).toBe(false);
+  });
+
   it("accepts calendar-valid dates and rejects impossible dates", () => {
     expect(validAttendanceDate("2026-11-29")).toBe(true);
     expect(validAttendanceDate("2026-02-29")).toBe(false);
