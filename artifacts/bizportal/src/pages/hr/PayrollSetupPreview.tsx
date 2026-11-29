@@ -2,11 +2,17 @@ import React,{useEffect,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {buildPayrollSetupBlankCsv} from "./payroll-setup-template";
 
+type AttendanceSummary={
+  presentDays:number;lateDays:number;sickDays:number;permittedDays:number;leaveDays:number;
+  absentDays:number;recordedDays:number;simulatedDays:number;withoutClockTimes:number;
+};
 type PreviewRow={employeeId:number;employeeName:string;gross:string|null;net:string|null;
-  deductions:{kasbon_deduction:string|null};issues:string[]};
+  deductions:{kasbon_deduction:string|null};issues:string[];payrollEligible:boolean;attendanceSummary:AttendanceSummary};
 type Preview={companyId:number;runId:number;year:number;month:number;employeeCount:number;
   configuredCount:number;missingSalaryCount:number;missingDeductionConfigCount:number;invalidCount:number;
-  rows:PreviewRow[];readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false;
+  rows:PreviewRow[];attendanceTotals:{recordedDays:number;simulatedDays:number;employeesWithRecords:number;payrollEligibleRecordedRows:number};
+  attendanceIsPayEvidence:false;attendanceAffectsSalaryCalculation:false;
+  readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false;
   digest?:string;canApplySetup?:boolean;applySetupStatus?:string};
 type Props={companyId:number;runId:number;year:number;month:number;onApplied?:()=>Promise<void>};
 const fmt=(v:string|null)=>v===null?"Belum tersedia":new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:2}).format(Number(v));
@@ -39,7 +45,11 @@ function validPreview(v:unknown,p:Props):v is Preview{
     Array.isArray(x.rows)&&x.employeeCount===x.rows.length&&x.rows.every(r=>
       Number.isSafeInteger(r.employeeId)&&r.employeeId>0&&typeof r.employeeName==="string"&&
       moneyValue(r.gross)&&moneyValue(r.net)&&r.deductions&&moneyValue(r.deductions.kasbon_deduction)&&
-      Array.isArray(r.issues)&&r.issues.every(s=>typeof s==="string"));
+      typeof r.payrollEligible==="boolean"&&r.attendanceSummary&&
+      Object.values(r.attendanceSummary).every(n=>Number.isSafeInteger(n)&&n>=0)&&
+      Array.isArray(r.issues)&&r.issues.every(s=>typeof s==="string"))&&
+    x.attendanceTotals&&Object.values(x.attendanceTotals).every(n=>Number.isSafeInteger(n)&&n>=0)&&
+    x.attendanceIsPayEvidence===false&&x.attendanceAffectsSalaryCalculation===false;
 }
 
 /** Projection only. Remounted when the selected company or run changes. */
@@ -118,6 +128,11 @@ export function PayrollSetupPreview(props:Props){
     {result&&result.companyId===companyId&&result.runId===runId&&result.year===year&&result.month===month&&<>
       <p role="status" className="text-sm">{result.configuredCount}/{result.employeeCount} karyawan memiliki struktur gaji efektif. {result.missingSalaryCount} belum memiliki struktur gaji; {result.missingDeductionConfigCount} belum lengkap potongannya.</p>
       {!applyReady&&<p className="text-sm text-muted-foreground">{applyStatusLabels[result.applySetupStatus??""]??"Penerapan Draft belum siap. Muat ulang pratinjau setelah konfigurasi diverifikasi."}</p>}
+      <div className="rounded-md border border-sky-500/30 bg-sky-500/5 p-3 text-sm space-y-1">
+        <p className="font-medium">Rekap Absensi {String(month).padStart(2,"0")}/{year}</p>
+        <p>{result.attendanceTotals.recordedDays} catatan hadir/status tercatat · {result.attendanceTotals.simulatedDays} catatan simulasi DEV · {result.attendanceTotals.employeesWithRecords} karyawan memiliki catatan.</p>
+        <p className="text-xs text-muted-foreground">Data absensi ditampilkan sebagai referensi. Absensi belum menjadi faktor prorata, penambah, atau pengurang gaji; jam kerja dan kalender kerja belum ditetapkan.</p>
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         {applyReady&&
           <Button disabled={applying||loading} onClick={()=>void applySetup()}>{applying?"Menerapkan…":"Terapkan ke Draft Payroll"}</Button>}
@@ -125,11 +140,14 @@ export function PayrollSetupPreview(props:Props){
         <p className="text-xs text-muted-foreground">Hanya file CSV lokal; semua nominal sengaja dikosongkan. Tidak mengunggah atau menyimpan data ke Payroll.</p>
       </div>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm">
-        <thead><tr className="border-b"><th className="p-2">Karyawan</th><th className="p-2 text-right">Gaji kotor</th><th className="p-2 text-right">Usulan kasbon</th><th className="p-2 text-right">Usulan bersih</th><th className="p-2">Kesiapan</th></tr></thead>
+        <thead><tr className="border-b"><th className="p-2">Karyawan</th><th className="p-2 text-right">Gaji kotor</th><th className="p-2 text-right">Usulan kasbon</th><th className="p-2 text-right">Usulan bersih</th><th className="p-2 text-right">Hadir</th><th className="p-2 text-right">Terlambat</th><th className="p-2">Sumber Absensi</th><th className="p-2">Kesiapan</th></tr></thead>
         <tbody>{result.rows.map(row=><tr key={row.employeeId} className="border-b">
           <td className="p-2">{row.employeeName}</td><td className="p-2 text-right">{fmt(row.gross)}</td>
           <td className="p-2 text-right">{fmt(row.deductions.kasbon_deduction)}</td>
           <td className="p-2 text-right">{fmt(row.issues.length?null:row.net)}</td>
+          <td className="p-2 text-right">{row.attendanceSummary.presentDays}</td>
+          <td className="p-2 text-right">{row.attendanceSummary.lateDays}</td>
+          <td className="p-2">{row.attendanceSummary.simulatedDays>0?"Simulasi DEV":row.attendanceSummary.recordedDays>0?"Catatan manual":"Belum ada catatan"}{!row.payrollEligible?" · Dikecualikan dari Payroll":""}</td>
           <td className="p-2">{row.issues.length?row.issues.map(s=>issues[s]??s.replaceAll("_"," ")).join("; "):row.net===null?"Belum lengkap":"Siap dipratinjau"}</td>
         </tr>)}</tbody>
       </table></div>
