@@ -7,7 +7,13 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 const props={companyId:1,runId:8,year:2026,month:11};
 const payload={...props,readOnly:true,persisted:false,canMaterialize:false,readyForPayment:false,
   employeeCount:1,configuredCount:0,missingSalaryCount:1,missingDeductionConfigCount:1,invalidCount:0,
-  rows:[{employeeId:21,employeeName:"QA Employee",gross:null,net:null,deductions:{kasbon_deduction:null},issues:["STRUKTUR_GAJI_BELUM_ADA"]}]};
+  attendanceIsPayEvidence:false,attendanceAffectsSalaryCalculation:false,
+  attendanceTotals:{recordedDays:0,simulatedDays:0,employeesWithRecords:0,attendanceIncludedRecordedDays:0},
+  rows:[{employeeId:21,employeeName:"QA Employee",gross:null,net:null,
+    deductions:{kasbon_deduction:null},issues:["STRUKTUR_GAJI_BELUM_ADA"],
+    attendanceIncludedInPayrollTotals:true,
+    attendanceSummary:{presentDays:0,lateDays:0,sickDays:0,permittedDays:0,leaveDays:0,
+      absentDays:0,recordedDays:0,simulatedDays:0,withoutClockTimes:0}}]};
 describe("PayrollSetupPreview read-only UI",()=>{
   it("loads only on click and labels unknown salary instead of zero",async()=>{
     const request=vi.fn(async()=>({ok:true,json:async()=>payload}));vi.stubGlobal("fetch",request);
@@ -24,7 +30,9 @@ describe("PayrollSetupPreview read-only UI",()=>{
     const verified={...payload,configuredCount:1,missingSalaryCount:0,missingDeductionConfigCount:0,
       canApplySetup:true,applySetupStatus:"ready",digest:"a".repeat(64),
       rows:[{employeeId:21,employeeName:"QA Employee",gross:"5100000.00",net:"4450000.00",
-        deductions:{kasbon_deduction:"500000.00"},issues:[]}]};
+        deductions:{kasbon_deduction:"500000.00"},issues:[],attendanceIncludedInPayrollTotals:true,
+        attendanceSummary:{presentDays:0,lateDays:0,sickDays:0,permittedDays:0,leaveDays:0,
+          absentDays:0,recordedDays:0,simulatedDays:0,withoutClockTimes:0}}]};
     const request=vi.fn(async(_url:string,opts?:RequestInit)=>({ok:true,json:async()=>opts?.method==="POST"?
       {companyId:1,runId:8,added:1,appliedToDraft:true,approved:false,posted:false,paid:false,
         settledKasbon:false,readyForPayment:false}:verified}));
@@ -54,7 +62,10 @@ describe("PayrollSetupPreview read-only UI",()=>{
     const request=vi.fn(async()=>({ok:true,json:async()=>({...payload,configuredCount:1,
       missingSalaryCount:0,missingDeductionConfigCount:0,canApplySetup:false,
       applySetupStatus:"signed_session_required",digest:"a".repeat(64),
-      rows:[{employeeId:21,employeeName:"QA Employee",gross:"5000000.00",net:"5000000.00",deductions:{kasbon_deduction:"0.00"},issues:[]}]})}));
+      rows:[{employeeId:21,employeeName:"QA Employee",gross:"5000000.00",net:"5000000.00",
+        deductions:{kasbon_deduction:"0.00"},issues:[],attendanceIncludedInPayrollTotals:true,
+        attendanceSummary:{presentDays:0,lateDays:0,sickDays:0,permittedDays:0,leaveDays:0,
+          absentDays:0,recordedDays:0,simulatedDays:0,withoutClockTimes:0}}]})}));
     vi.stubGlobal("fetch",request);
     render(<PayrollSetupPreview {...props}/>);
     fireEvent.click(screen.getByRole("button",{name:"Tampilkan pratinjau"}));
