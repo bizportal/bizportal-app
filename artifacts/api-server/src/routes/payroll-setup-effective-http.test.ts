@@ -21,6 +21,10 @@ vi.mock("@workspace/db",()=>({
       if(state.fail)throw Error("SYNTHETIC_READ_ERROR");
       if(sql.includes("FROM public.payroll_salary_profiles"))return rows([{employeeId:21,firstName:"QA",lastName:"Employee",baseSalary:"5000000",allowance:"1000000",salaryEffectiveFrom:"2026-11-01"}]);
       if(sql.includes("FROM public.payroll_deduction_settings"))return rows(["bpjs_jht_employee","bpjs_kes_employee","pph21","other_deductions","kasbon_deduction"].map(code=>({employeeId:21,code,amount:"0",effectiveFrom:"2026-11-01",notes:null})));
+      if(sql.includes("FROM public.payroll_attendance_days"))return rows([{
+        employeeId:21,presentDays:25,lateDays:1,sickDays:0,permittedDays:0,leaveDays:0,
+        absentDays:0,recordedDays:26,simulatedDays:20,withoutClockTimes:20,
+      }]);
       if(sql.includes("FROM public.cash_advances"))return rows(state.pendingKasbon?[{
         id:23,companyId:1,employeeId:21,type:"kasbon",status:"active",lifecycleStatus:"approved",
         currency:"IDR",amount:"500000.00",paidAmount:"0.00",settledAmount:"0.00",
@@ -86,7 +90,14 @@ describe("Payroll effective setup GET behind canonical authorization",()=>{
   it("exposes an explicitly read-only DEV capability and GET projection in one scoped snapshot",async()=>{
     const cap=await fetch(root+"/payroll/capabilities?companyId=1");expect(await cap.json()).toMatchObject({canPreviewSetup:true,canCalculate:false,canApprove:false,canPay:false});
     const res=await get();expect(res.status).toBe(200);expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toMatchObject({companyId:1,runId:8,month:11,year:2026,readOnly:true,persisted:false,canMaterialize:false,readyForPayment:false,rows:[{employeeId:21,net:"6000000.00",issues:[]}]});
+    expect(await res.json()).toMatchObject({
+      companyId:1,runId:8,month:11,year:2026,readOnly:true,persisted:false,
+      canMaterialize:false,readyForPayment:false,
+      attendanceIsPayEvidence:false,attendanceAffectsSalaryCalculation:false,
+      attendanceTotals:{recordedDays:26,simulatedDays:20,employeesWithRecords:1,payrollEligibleRecordedRows:26},
+      rows:[{employeeId:21,net:"6000000.00",issues:[],payrollEligible:true,
+        attendanceSummary:{presentDays:25,lateDays:1,recordedDays:26,simulatedDays:20,withoutClockTimes:20}}],
+    });
     expect(state.sql[0].sql).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     expect(state.sql[1].args).toEqual(["1"]);
     expect(state.sql.slice(2,-1).every(x=>x.sql.startsWith("SELECT")&&x.args[0]===1)).toBe(true);
