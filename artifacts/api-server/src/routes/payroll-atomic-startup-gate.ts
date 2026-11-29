@@ -1,5 +1,5 @@
 export type PayrollAtomicStartupGate = Readonly<{
-  appEnvDevelopment: boolean;
+  runtimeEnvironmentDevelopment: boolean;
   atomicRouteMountEnabled: boolean;
   atomicPostingEnabled: boolean;
   signedOtpPolicyEnabled: boolean;
@@ -14,7 +14,9 @@ export type PayrollAtomicStartupGate = Readonly<{
 export function readPayrollAtomicStartupGate(
   env: NodeJS.ProcessEnv = process.env,
 ): PayrollAtomicStartupGate {
-  const appEnvDevelopment = env.APP_ENV === "development";
+  const runtimeEnvironmentDevelopment = env.APP_ENV !== undefined
+    ? env.APP_ENV.trim().toLowerCase() === "development"
+    : env.NODE_ENV?.trim().toLowerCase() === "development";
   const atomicRouteMountEnabled =
     env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED === "true";
   const atomicPostingEnabled =
@@ -27,12 +29,12 @@ export function readPayrollAtomicStartupGate(
   ].some((value) => typeof value === "string" && value.trim().length >= 32);
 
   return Object.freeze({
-    appEnvDevelopment,
+    runtimeEnvironmentDevelopment,
     atomicRouteMountEnabled,
     atomicPostingEnabled,
     signedOtpPolicyEnabled,
     sessionSigningSecretPresent,
     bootstrapAttempted:
-      appEnvDevelopment && atomicRouteMountEnabled && atomicPostingEnabled,
+      runtimeEnvironmentDevelopment && atomicRouteMountEnabled && atomicPostingEnabled,
   });
 }
