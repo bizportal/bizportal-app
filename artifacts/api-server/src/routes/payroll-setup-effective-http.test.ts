@@ -57,6 +57,7 @@ describe("Payroll effective setup GET behind canonical authorization",()=>{
   });
   beforeEach(()=>{
     state.environment="development";state.actor=actor;state.sql=[];state.released=0;state.runStatus="draft";state.fail=false;state.shared=0;state.pendingKasbon=false;state.attendanceMissing=false;state.connectError=null;
+    state.environment="development";state.actor=actor;state.sql=[];state.released=0;state.runStatus="draft";state.fail=false;state.attendanceMissing=false;state.shared=0;state.pendingKasbon=false;state.connectError=null;
     vi.stubEnv("APP_ENV","development");
     vi.stubEnv("PAYROLL_DATABASE_URL_DEV","postgresql://bizportal_payroll_dev.xssrfshdrtdfupgqwfdw:ci_only@127.0.0.1:65432/payroll_ci");
   });
