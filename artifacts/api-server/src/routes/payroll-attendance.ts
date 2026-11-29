@@ -174,8 +174,9 @@ export function registerPayrollAttendanceRoutes(router: IRouter): void {
       return;
     }
     const rawId = req.params.employeeId;
-    const employeeId = /^[1-9][0-9]*$/.test(rawId ?? "") ? Number(rawId) : NaN;
-    const date = req.params.date;
+    const rawDate = req.params.date;
+    const employeeId = typeof rawId === "string" && /^[1-9][0-9]*$/.test(rawId) ? Number(rawId) : NaN;
+    const date = typeof rawDate === "string" ? rawDate : "";
     const input = validateAttendanceInput(req.body);
     if (!Number.isSafeInteger(employeeId) || !validAttendanceDate(date) || date > jakartaToday() || !input) {
       return invalidRequest(res);
