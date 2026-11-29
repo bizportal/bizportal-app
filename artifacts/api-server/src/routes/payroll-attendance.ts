@@ -56,10 +56,17 @@ export function attendanceIsPayrollEligible(employee: { firstName: string; lastN
   return `${employee.firstName} ${employee.lastName}`.trim().toLowerCase() !== "test kasbon";
 }
 
+/** DEV attendance is on by default; an explicit "false" is the emergency kill switch. */
+export function payrollAttendanceFeatureFlagEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.PAYROLL_DEV_ATTENDANCE_ENABLED?.trim().toLowerCase() !== "false";
+}
+
 function enabled(): boolean {
   return process.env.APP_ENV?.trim().toLowerCase() === "development"
     && isDevelopmentEnvironment()
-    && process.env.PAYROLL_DEV_ATTENDANCE_ENABLED === "true"
+    && payrollAttendanceFeatureFlagEnabled()
     && payrollDedicatedEnabled();
 }
 
