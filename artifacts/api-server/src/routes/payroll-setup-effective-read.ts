@@ -58,6 +58,11 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
       [companyId,periodStart,effectiveThrough]);
     attendanceRows=attendance.rows;
   } catch (error) {
+    // Attendance is optional, read-only context. A not-yet-applied DEV migration
+    // must not make the authoritative salary/deduction preview unavailable.
+    const code=error && typeof error==="object" && "code" in error
+      ? String((error as {code?:unknown}).code) : "";
+    if (code!=="42P01") throw error;
     // Attendance is optional read-only context. A legacy DEV fixture or an
     // environment awaiting the additive attendance migration must not make
     // the authoritative salary/deduction preview unavailable.
