@@ -21,6 +21,7 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
     " WHERE s.company_id=$1::bigint AND s.employee_id=e.id AND s.effective_from<=$2::date"+
     " ORDER BY s.effective_from DESC,s.id DESC LIMIT 1"+
     ") p ON TRUE WHERE e.company_id=$1::bigint AND e.status='active' AND e.deleted_at IS NULL"+
+    " AND NOT (lower(btrim(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,''))) = 'test kasbon')"+
     " ORDER BY e.first_name,e.last_name,e.id",[companyId,effectiveThrough]);
   const deductions=await query(
     'SELECT DISTINCT ON (d.employee_id,d.code) d.employee_id AS "employeeId",d.code,'+
