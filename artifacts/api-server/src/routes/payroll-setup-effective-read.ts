@@ -63,12 +63,6 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
     const code=error && typeof error==="object" && "code" in error
       ? String((error as {code?:unknown}).code) : "";
     if (code!=="42P01") throw error;
-    // Attendance is optional read-only context. A legacy DEV fixture or an
-    // environment awaiting the additive attendance migration must not make
-    // the authoritative salary/deduction preview unavailable.
-    const code=error && typeof error==="object" && "code" in error
-      ? String((error as {code?:unknown}).code) : "";
-    if(code!=="42P01") throw error;
   }
   const attendanceByEmployee=new Map(attendanceRows.map(row=>[Number(row.employeeId),row]));
   const previewRows=preview.rows.map(row=>{
