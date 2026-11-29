@@ -28,7 +28,7 @@ test("DEV rejects a wrong release pin before acquiring source or writing files",
   }
 });
 
-test("Hostinger DEV release pin matches the current verified mapped-deduction artifact", () => {
+test("Hostinger DEV release pin matches the verified Hostinger build artifact", () => {
   assert.equal(DEV_NATIVE_RELEASE_SHA256,
-    "a3f15c81fcd845b42d86b9258762adb7f006589cee3baef78813f9e5acdb562b");
+    "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972");
 });
