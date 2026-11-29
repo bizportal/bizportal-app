@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// Release pin taken from the successful PR #334 native PostgreSQL gate,
-// run 46180664781. The builder must reproduce those exact tested bytes.
-// Do not derive the expected digest from the artifact or its manifest.
+// Release pin for the reproducible mapped-deduction native artifact.
+// Independently recorded by the packaged PostgreSQL/integrity rehearsal in
+// scripts/payroll-other-deductions/README.md. The builder still verifies
+// source provenance and exact bytes; never derive the expected digest from
+// the artifact or a manifest supplied beside the artifact.
 export const DEV_NATIVE_RELEASE_SHA256 =
-  "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972";
+  "a3f15c81fcd845b42d86b9258762adb7f006589cee3baef78813f9e5acdb562b";
 
 export async function packageHostingerPayrollNative(outputDir, appEnv = process.env.APP_ENV) {
   if (appEnv !== "development") return { packaged: false };
