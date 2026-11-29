@@ -35,11 +35,24 @@ export function canPreviewEffectiveSetup(role?:string):boolean{
 }
 
 type SetupResult=Extract<Awaited<ReturnType<typeof loadEffectivePayrollSetupPreview>>,{kind:"ok"}>;
-function setupDigest(result:SetupResult):string{
+export function payrollSetupConfigurationDigest(result:SetupResult):string{
   const {companyId,runId,year,month,effectiveThrough,rows}=result.preview;
+  // Attendance is read-only context and must not invalidate an unchanged
+  // salary setup. Hash only the values that materialize payroll_items.
+  const payrollRows=rows.map(row=>({
+    employeeId:row.employeeId,
+    employeeName:row.employeeName,
+    baseSalary:row.baseSalary,
+    allowance:row.allowance,
+    gross:row.gross,
+    deductions:row.deductions,
+    totalDeductions:row.totalDeductions,
+    net:row.net,
+    issues:row.issues,
+  }));
   const allocations=[...result.allocations].sort(([a],[b])=>a-b).map(([id,entries])=>
     [id,[...entries].sort((a,b)=>a.advanceId-b.advanceId)]);
-  return createHash("sha256").update(JSON.stringify({companyId,runId,year,month,effectiveThrough,rows,allocations})).digest("hex");
+  return createHash("sha256").update(JSON.stringify({companyId,runId,year,month,effectiveThrough,rows:payrollRows,allocations})).digest("hex");
 }
 export function canApplyEffectiveSetup(role?:string):boolean{
   return ["owner","super_admin"].includes(role?.toLowerCase()??"") &&
@@ -101,7 +114,7 @@ export function registerDevEffectiveSetupApply(router:IRouter):void{
       }
       const result=await loadEffectivePayrollSetupPreview((sql,args)=>client!.query(sql,args),companyId,runId);
       if(result.kind!=="ok"){await reject(409,"Periode Payroll berubah.");return;}
-      if(setupDigest(result)!==input.expectedDigest){
+      if(payrollSetupConfigurationDigest(result)!==input.expectedDigest){
         await reject(409,"Konfigurasi berubah. Muat ulang pratinjau sebelum menerapkan.");return;
       }
       if(!completeSetup(result)){
@@ -207,7 +220,7 @@ export function registerEffectiveSetupPreviewRoutes(router:IRouter):void{
       if(result.kind==="not_draft"){
         res.status(409).json({message:"Pratinjau konfigurasi hanya tersedia pada periode Draft."});return;
       }
-      res.json({...result.preview,digest:setupDigest(result),applySetupStatus,canApplySetup:applySetupStatus==="ready"});
+      res.json({...result.preview,digest:payrollSetupConfigurationDigest(result),applySetupStatus,canApplySetup:applySetupStatus==="ready"});
     }catch(error){
       if(started&&client)try{await client.query("ROLLBACK");}catch{}
       const previewFailureReason=payrollDevReaderSafeReason(error);

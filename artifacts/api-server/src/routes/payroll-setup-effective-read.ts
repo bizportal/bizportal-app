@@ -1,4 +1,5 @@
 import {loadAutoKasbonSources,type ScopedQuery} from "./payroll-kasbon-draft-db";
+import {attendanceIsPayrollEligible} from "./payroll-attendance";
 import {overlayAutomaticKasbon,finalizeAutomaticKasbonPreview} from "./payroll-kasbon-draft-overlay";
 import {buildEffectiveSetupPreview,periodEnd,type EffectiveSalaryRow,type EffectiveDeductionRow} from "./payroll-setup-effective-preview";
 
@@ -63,14 +64,14 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
     const code=error && typeof error==="object" && "code" in error
       ? String((error as {code?:unknown}).code) : "";
     if (code!=="42P01") throw error;
+
   }
   const attendanceByEmployee=new Map(attendanceRows.map(row=>[Number(row.employeeId),row]));
   const previewRows=preview.rows.map(row=>{
     const summary=attendanceByEmployee.get(Number(row.employeeId));
-    const employeeName=row.employeeName.trim().toLowerCase();
     return {
       ...row,
-      payrollEligible:employeeName!=="test kasbon",
+      attendanceIncludedInPayrollTotals:attendanceIsPayrollEligible({firstName:row.employeeName,lastName:""}),
       attendanceSummary:{
         presentDays:Number(summary?.presentDays??0),
         lateDays:Number(summary?.lateDays??0),
@@ -88,9 +89,9 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
     recordedDays:total.recordedDays+row.attendanceSummary.recordedDays,
     simulatedDays:total.simulatedDays+row.attendanceSummary.simulatedDays,
     employeesWithRecords:total.employeesWithRecords+(row.attendanceSummary.recordedDays>0?1:0),
-    payrollEligibleRecordedRows:total.payrollEligibleRecordedRows+
-      (row.payrollEligible?row.attendanceSummary.recordedDays:0),
-  }),{recordedDays:0,simulatedDays:0,employeesWithRecords:0,payrollEligibleRecordedRows:0});
+    attendanceIncludedRecordedDays:total.attendanceIncludedRecordedDays+
+      (row.attendanceIncludedInPayrollTotals?row.attendanceSummary.recordedDays:0),
+  }),{recordedDays:0,simulatedDays:0,employeesWithRecords:0,attendanceIncludedRecordedDays:0});
   return {kind:"ok" as const,allocations:auto.allocations,preview:{companyId,runId,year,month,...preview,
     rows:previewRows,attendanceTotals,attendanceIsPayEvidence:false as const,
     attendanceAffectsSalaryCalculation:false as const,readOnly:true as const,
