@@ -57,7 +57,6 @@ describe("Payroll effective setup GET behind canonical authorization",()=>{
   });
   beforeEach(()=>{
     state.environment="development";state.actor=actor;state.sql=[];state.released=0;state.runStatus="draft";state.fail=false;state.shared=0;state.pendingKasbon=false;state.attendanceMissing=false;state.connectError=null;
-    state.environment="development";state.actor=actor;state.sql=[];state.released=0;state.runStatus="draft";state.fail=false;state.attendanceMissing=false;state.shared=0;state.pendingKasbon=false;state.connectError=null;
     vi.stubEnv("APP_ENV","development");
     vi.stubEnv("PAYROLL_DATABASE_URL_DEV","postgresql://bizportal_payroll_dev.xssrfshdrtdfupgqwfdw:ci_only@127.0.0.1:65432/payroll_ci");
   });
@@ -128,13 +127,14 @@ describe("Payroll effective setup GET behind canonical authorization",()=>{
     const changedPay=structuredClone(result) as typeof result;
     changedPay.preview.rows[0].baseSalary="5100000.00";
     expect(payrollSetupConfigurationDigest(changedPay)).not.toBe(original);
+  });
   it("keeps the salary preview available when the optional attendance table is not migrated yet",async()=>{
     state.attendanceMissing=true;
     const res=await get();
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       readOnly:true,persisted:false,canMaterialize:false,readyForPayment:false,
-      attendanceTotals:{recordedDays:0,simulatedDays:0,employeesWithRecords:0,payrollEligibleRecordedRows:0},
+      attendanceTotals:{recordedDays:0,simulatedDays:0,employeesWithRecords:0,attendanceIncludedRecordedDays:0},
       rows:[{employeeId:21,attendanceSummary:{presentDays:0,lateDays:0,recordedDays:0,simulatedDays:0}}],
     });
     expect(state.sql.at(-1)?.sql).toBe("COMMIT");
