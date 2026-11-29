@@ -108,7 +108,9 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
       TRUNCATE public.bank_mutations,public.accounting_entries,public.accounting_entry_lines,
         public.bank_reconciliation_matches,public.chart_of_accounts,public.cash_advances,public.bank_reconciliation_audit,public.journal_sequences,
         public.vendor_invoices,public.payment_allocations,public.payment_matching_groups,public.recon_rules,
-        public.payroll_items,public.payroll_runs,public.employees,public.payroll_kasbon_auto_plans,public.payroll_kasbon_auto_reservations,public.payroll_salary_profiles,public.payroll_deduction_settings;
+        public.payroll_items,public.payroll_runs,public.payroll_attendance_days,public.employees,
+        public.payroll_kasbon_auto_plans,public.payroll_kasbon_auto_reservations,
+        public.payroll_salary_profiles,public.payroll_deduction_settings;
       INSERT INTO public.chart_of_accounts(id,company_id,code,is_active,is_postable,name) VALUES(101,1,'1-1032-CST',true,true,'Piutang Karyawan'),(202,1,'FIXTURE-BANK',true,true,'Bank QA');
       INSERT INTO public.cash_advances(id,company_id,employee_id,type,advance_type,status,lifecycle_status,currency,amount,
         paid_amount,settled_amount,remaining_amount,approved_at,approved_by,posting_status)

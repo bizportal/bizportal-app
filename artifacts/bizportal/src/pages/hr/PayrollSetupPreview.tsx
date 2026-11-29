@@ -7,10 +7,10 @@ type AttendanceSummary={
   absentDays:number;recordedDays:number;simulatedDays:number;withoutClockTimes:number;
 };
 type PreviewRow={employeeId:number;employeeName:string;gross:string|null;net:string|null;
-  deductions:{kasbon_deduction:string|null};issues:string[];payrollEligible:boolean;attendanceSummary:AttendanceSummary};
+  deductions:{kasbon_deduction:string|null};issues:string[];attendanceIncludedInPayrollTotals:boolean;attendanceSummary:AttendanceSummary};
 type Preview={companyId:number;runId:number;year:number;month:number;employeeCount:number;
   configuredCount:number;missingSalaryCount:number;missingDeductionConfigCount:number;invalidCount:number;
-  rows:PreviewRow[];attendanceTotals:{recordedDays:number;simulatedDays:number;employeesWithRecords:number;payrollEligibleRecordedRows:number};
+  rows:PreviewRow[];attendanceTotals:{recordedDays:number;simulatedDays:number;employeesWithRecords:number;attendanceIncludedRecordedDays:number};
   attendanceIsPayEvidence:false;attendanceAffectsSalaryCalculation:false;
   readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false;
   digest?:string;canApplySetup?:boolean;applySetupStatus?:string};
@@ -45,7 +45,7 @@ function validPreview(v:unknown,p:Props):v is Preview{
     Array.isArray(x.rows)&&x.employeeCount===x.rows.length&&x.rows.every(r=>
       Number.isSafeInteger(r.employeeId)&&r.employeeId>0&&typeof r.employeeName==="string"&&
       moneyValue(r.gross)&&moneyValue(r.net)&&r.deductions&&moneyValue(r.deductions.kasbon_deduction)&&
-      typeof r.payrollEligible==="boolean"&&r.attendanceSummary&&
+      typeof r.attendanceIncludedInPayrollTotals==="boolean"&&r.attendanceSummary&&
       Object.values(r.attendanceSummary).every(n=>Number.isSafeInteger(n)&&n>=0)&&
       Array.isArray(r.issues)&&r.issues.every(s=>typeof s==="string"))&&
     x.attendanceTotals&&Object.values(x.attendanceTotals).every(n=>Number.isSafeInteger(n)&&n>=0)&&
@@ -147,7 +147,7 @@ export function PayrollSetupPreview(props:Props){
           <td className="p-2 text-right">{fmt(row.issues.length?null:row.net)}</td>
           <td className="p-2 text-right">{row.attendanceSummary.presentDays}</td>
           <td className="p-2 text-right">{row.attendanceSummary.lateDays}</td>
-          <td className="p-2">{row.attendanceSummary.simulatedDays>0?"Simulasi DEV":row.attendanceSummary.recordedDays>0?"Catatan manual":"Belum ada catatan"}{!row.payrollEligible?" · Dikecualikan dari Payroll":""}</td>
+          <td className="p-2">{row.attendanceSummary.simulatedDays>0?"Simulasi DEV":row.attendanceSummary.recordedDays>0?"Catatan manual":"Belum ada catatan"}{!row.attendanceIncludedInPayrollTotals?" · Tidak dihitung dalam rekap absensi Payroll":""}</td>
           <td className="p-2">{row.issues.length?row.issues.map(s=>issues[s]??s.replaceAll("_"," ")).join("; "):row.net===null?"Belum lengkap":"Siap dipratinjau"}</td>
         </tr>)}</tbody>
       </table></div>

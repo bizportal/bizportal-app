@@ -94,14 +94,36 @@ describe("Payroll effective setup GET behind canonical authorization",()=>{
       companyId:1,runId:8,month:11,year:2026,readOnly:true,persisted:false,
       canMaterialize:false,readyForPayment:false,
       attendanceIsPayEvidence:false,attendanceAffectsSalaryCalculation:false,
-      attendanceTotals:{recordedDays:26,simulatedDays:20,employeesWithRecords:1,payrollEligibleRecordedRows:26},
-      rows:[{employeeId:21,net:"6000000.00",issues:[],payrollEligible:true,
+      attendanceTotals:{recordedDays:26,simulatedDays:20,employeesWithRecords:1,attendanceIncludedRecordedDays:26},
+      rows:[{employeeId:21,net:"6000000.00",issues:[],attendanceIncludedInPayrollTotals:true,
         attendanceSummary:{presentDays:25,lateDays:1,recordedDays:26,simulatedDays:20,withoutClockTimes:20}}],
     });
     expect(state.sql[0].sql).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     expect(state.sql[1].args).toEqual(["1"]);
     expect(state.sql.slice(2,-1).every(x=>x.sql.startsWith("SELECT")&&x.args[0]===1)).toBe(true);
     expect(state.sql.at(-1)?.sql).toBe("COMMIT");expect(state.released).toBe(1);expect(state.shared).toBe(0);
+  });
+  it("excludes attendance-only context from the configuration digest",async()=>{
+    const {payrollSetupConfigurationDigest}=await import("./payroll-setup-effective-routes");
+    const result={
+      preview:{companyId:1,runId:8,year:2026,month:11,effectiveThrough:"2026-11-30",rows:[{
+        employeeId:21,employeeName:"QA Employee",baseSalary:"5000000.00",allowance:"1000000.00",
+        gross:"6000000.00",deductions:{bpjs_jht_employee:"0.00",bpjs_kes_employee:"0.00",
+          pph21:"0.00",other_deductions:"0.00",kasbon_deduction:"0.00"},
+        totalDeductions:"0.00",net:"6000000.00",issues:[],
+        attendanceIncludedInPayrollTotals:true,
+        attendanceSummary:{presentDays:20,lateDays:1,recordedDays:21,simulatedDays:20,withoutClockTimes:20},
+      }]},allocations:new Map(),
+    } as unknown as Parameters<typeof payrollSetupConfigurationDigest>[0];
+    const original=payrollSetupConfigurationDigest(result);
+    const changedContext=structuredClone(result) as typeof result;
+    changedContext.preview.rows[0].attendanceSummary={presentDays:22,lateDays:0,sickDays:0,
+      permittedDays:0,leaveDays:0,absentDays:0,recordedDays:22,simulatedDays:22,withoutClockTimes:22};
+    changedContext.preview.rows[0].attendanceIncludedInPayrollTotals=false;
+    expect(payrollSetupConfigurationDigest(changedContext)).toBe(original);
+    const changedPay=structuredClone(result) as typeof result;
+    changedPay.preview.rows[0].baseSalary="5100000.00";
+    expect(payrollSetupConfigurationDigest(changedPay)).not.toBe(original);
   });
   it("never deducts approved but undisbursed kasbon even with a FULL payroll plan",async()=>{
     state.pendingKasbon=true;
