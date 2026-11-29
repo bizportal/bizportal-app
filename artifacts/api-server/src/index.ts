@@ -82,10 +82,22 @@ if (process.env.APP_ENV === "development" &&
 
 // Optional DEV assembly reuses existing GCP custody, a release-pinned accrual
 // artifact and a dedicated settlement pool. No flags means no secret/DB work.
-// Failure preserves liveness and leaves the financial HTTP runtime unbound.
-if (process.env.APP_ENV === "development" &&
-    process.env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED === "true" &&
-    process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED === "true") {
+// Use the same environment policy as the rest of the API: APP_ENV takes
+// precedence, with NODE_ENV fallback only when APP_ENV is not configured.
+const payrollAtomicFlagsEnabled =
+  process.env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED === "true" &&
+  process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED === "true";
+const payrollRuntimeIsDevelopment = isDevelopmentEnvironment();
+
+if (payrollAtomicFlagsEnabled && !payrollRuntimeIsDevelopment) {
+  logger.warn({
+    code: "PAYROLL_NATIVE_BOOTSTRAP_SKIPPED",
+    appEnvConfigured: process.env.APP_ENV !== undefined,
+    nodeEnvDevelopment: process.env.NODE_ENV?.trim().toLowerCase() === "development",
+  }, "DEV Payroll atomic runtime skipped because application environment is not development");
+}
+
+if (payrollRuntimeIsDevelopment && payrollAtomicFlagsEnabled) {
   void prepareDevPayrollAtomicRuntime()
     .then(prepared => logger.info({ prepared }, "DEV Payroll atomic runtime readiness"))
     .catch(error => {
