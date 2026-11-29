@@ -2,6 +2,7 @@ import app from "./app";
 import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
+import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
 import { logger } from "./lib/logger";
 import { shouldRunReconciliationSchedulers } from "./lib/reconciliation/backgroundSchedulerPolicy";
 import { runFleetAutoReminderSweep } from "./lib/fleet-wa-reminder";
@@ -88,6 +89,12 @@ const payrollAtomicFlagsEnabled =
   process.env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED === "true" &&
   process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED === "true";
 const payrollRuntimeIsDevelopment = isDevelopmentEnvironment();
+if (payrollAtomicFlagsEnabled || payrollRuntimeIsDevelopment) {
+  logger.info(
+    readPayrollAtomicStartupGate(),
+    "DEV Payroll atomic startup gate",
+  );
+}
 
 if (payrollAtomicFlagsEnabled && !payrollRuntimeIsDevelopment) {
   logger.warn({
