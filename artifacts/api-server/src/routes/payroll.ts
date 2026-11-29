@@ -12,6 +12,7 @@ import {registerStandalonePayrollComponents,canReviewDevPayrollComponents,canWri
 import { registerPayrollKasbonAutoRoutes } from "./payroll-kasbon-automatic-routes";
 import {registerPayrollLegacySalaryComparisonRoutes} from "./payroll-legacy-salary-comparison";
 import {registerPayrollBulkSetupRoutes} from "./payroll-bulk-setup";
+import { registerPayrollAttendanceRoutes } from "./payroll-attendance";
 import { registerDevPayrollApproval, canReviewDevPayrollApproval } from "./payroll-dev-approval-mount";
 import { readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
 import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, isSignedOtpDevEnabled, type DevAuthUser } from "./dev-auth";
@@ -77,6 +78,7 @@ function serializeRun(row: Record<string, unknown>) {
 router.use(createPayrollAtomicAccountingRouter());
 router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
+registerPayrollAttendanceRoutes(router);
 // Stage-one PROD readiness: aggregate-only, default OFF; no payroll writers.
 registerPayrollSetupReadinessRoutes(router);
 registerEffectiveSetupPreviewRoutes(router);
