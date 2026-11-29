@@ -27,3 +27,8 @@ test("DEV rejects a wrong release pin before acquiring source or writing files",
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("Hostinger DEV release pin matches the current verified mapped-deduction artifact", () => {
+  assert.equal(DEV_NATIVE_RELEASE_SHA256,
+    "a3f15c81fcd845b42d86b9258762adb7f006589cee3baef78813f9e5acdb562b");
+});

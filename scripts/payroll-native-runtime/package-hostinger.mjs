@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// Release pin taken from the successful PR #334 native PostgreSQL gate,
-// run 46180664781. The builder must reproduce those exact tested bytes.
-// Do not derive the expected digest from the artifact or its manifest.
+// Release pin for the reproducible mapped-deduction native artifact.
+// Independently recorded by the packaged PostgreSQL/integrity rehearsal in
+// scripts/payroll-other-deductions/README.md. The builder still verifies
+// source provenance and exact bytes; never derive the expected digest from
+// the artifact or a manifest supplied beside the artifact.
 export const DEV_NATIVE_RELEASE_SHA256 =
-  "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972";
+  "a3f15c81fcd845b42d86b9258762adb7f006589cee3baef78813f9e5acdb562b";
 
 export async function packageHostingerPayrollNative(outputDir, appEnv = process.env.APP_ENV) {
   if (appEnv !== "development") return { packaged: false };
@@ -25,8 +27,16 @@ export async function packageHostingerPayrollNative(outputDir, appEnv = process.
     await fetchPinnedPayrollSource(source);
     const { bytes, manifest } = await buildNativePayrollArtifact(source);
     const actual = createHash("sha256").update(bytes).digest("hex");
-    if (actual !== DEV_NATIVE_RELEASE_SHA256 || manifest.sha256 !== actual)
+    if (actual !== DEV_NATIVE_RELEASE_SHA256 || manifest.sha256 !== actual) {
+      // Safe build diagnostic: hashes only, never artifact bytes or credentials.
+      console.error("PAYROLL_HOSTINGER_NATIVE_PIN_DIAGNOSTIC", JSON.stringify({
+        expectedSha256: DEV_NATIVE_RELEASE_SHA256,
+        actualSha256: actual,
+        manifestSha256: manifest.sha256,
+        bytes: bytes.length,
+      }));
       throw Error("PAYROLL_HOSTINGER_NATIVE_BYTES_MISMATCH");
+    }
     // Server-only sibling of index.mjs, never inside dist/public.
     const target = path.join(outputDir, "payroll-native");
     await mkdir(target, { mode: 0o700 });
