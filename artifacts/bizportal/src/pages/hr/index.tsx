@@ -2,6 +2,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { Users, Clock, DollarSign, FileText, CalendarDays, BarChart2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Link } from "wouter";
 
 const COMING_SOON = [
   { icon: Users, title: "Data Karyawan", desc: "Profil, jabatan, dan kontrak karyawan" },
@@ -40,7 +41,21 @@ export default function HrHubPage() {
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {COMING_SOON.map((item) => {
+          <Link href="/hr/attendance" className="block">
+            <Card className="h-full border-primary/40 transition-colors hover:border-primary">
+              <CardContent className="flex items-start gap-3 p-4">
+                <div className="shrink-0 rounded-lg bg-primary/10 p-2.5 text-primary"><Clock className="h-5 w-5" /></div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold leading-tight">Absensi Karyawan</h3>
+                    <Badge variant="secondary">DEV</Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">Input kehadiran harian dan rekap bulanan</p>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+          {COMING_SOON.filter((item) => item.title !== "Absensi & Waktu Kerja").map((item) => {
             const Icon = item.icon;
             return (
               <Card key={item.title} className="border-dashed opacity-60 cursor-not-allowed">
