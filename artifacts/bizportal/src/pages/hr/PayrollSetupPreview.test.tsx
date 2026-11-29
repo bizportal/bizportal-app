@@ -66,7 +66,6 @@ describe("PayrollSetupPreview read-only UI",()=>{
         deductions:{kasbon_deduction:"0.00"},issues:[],attendanceIncludedInPayrollTotals:true,
         attendanceSummary:{presentDays:0,lateDays:0,sickDays:0,permittedDays:0,leaveDays:0,
           absentDays:0,recordedDays:0,simulatedDays:0,withoutClockTimes:0}}]})}));
-      rows:[{...previewRow,employeeId:21,employeeName:"QA Employee",gross:"5000000.00",net:"5000000.00",deductions:{kasbon_deduction:"0.00"},issues:[]}]})}));
     vi.stubGlobal("fetch",request);
     render(<PayrollSetupPreview {...props}/>);
     fireEvent.click(screen.getByRole("button",{name:"Tampilkan pratinjau"}));
