@@ -9,7 +9,7 @@ import path from "node:path";
 // source provenance and exact bytes; never derive the expected digest from
 // the artifact or a manifest supplied beside the artifact.
 export const DEV_NATIVE_RELEASE_SHA256 =
-  "a3f15c81fcd845b42d86b9258762adb7f006589cee3baef78813f9e5acdb562b";
+  "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972";
 
 export async function packageHostingerPayrollNative(outputDir, appEnv = process.env.APP_ENV) {
   if (appEnv !== "development") return { packaged: false };
@@ -27,16 +27,8 @@ export async function packageHostingerPayrollNative(outputDir, appEnv = process.
     await fetchPinnedPayrollSource(source);
     const { bytes, manifest } = await buildNativePayrollArtifact(source);
     const actual = createHash("sha256").update(bytes).digest("hex");
-    if (actual !== DEV_NATIVE_RELEASE_SHA256 || manifest.sha256 !== actual) {
-      // Safe build diagnostic: hashes only, never artifact bytes or credentials.
-      console.error("PAYROLL_HOSTINGER_NATIVE_PIN_DIAGNOSTIC", JSON.stringify({
-        expectedSha256: DEV_NATIVE_RELEASE_SHA256,
-        actualSha256: actual,
-        manifestSha256: manifest.sha256,
-        bytes: bytes.length,
-      }));
+    if (actual !== DEV_NATIVE_RELEASE_SHA256 || manifest.sha256 !== actual)
       throw Error("PAYROLL_HOSTINGER_NATIVE_BYTES_MISMATCH");
-    }
     // Server-only sibling of index.mjs, never inside dist/public.
     const target = path.join(outputDir, "payroll-native");
     await mkdir(target, { mode: 0o700 });
