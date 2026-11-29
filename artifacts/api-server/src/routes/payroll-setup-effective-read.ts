@@ -36,25 +36,35 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
   // salary, allowance, deductions and net-pay arithmetic until an approved
   // work-calendar/proration policy exists.
   const periodStart=`${year}-${String(month).padStart(2,"0")}-01`;
-  const attendance=await query(
-    `SELECT a.employee_id AS "employeeId",
-            count(*) FILTER (WHERE a.status='present')::integer AS "presentDays",
-            count(*) FILTER (WHERE a.status='late')::integer AS "lateDays",
-            count(*) FILTER (WHERE a.status='sick')::integer AS "sickDays",
-            count(*) FILTER (WHERE a.status='permitted')::integer AS "permittedDays",
-            count(*) FILTER (WHERE a.status='leave')::integer AS "leaveDays",
-            count(*) FILTER (WHERE a.status='absent')::integer AS "absentDays",
-            count(*)::integer AS "recordedDays",
-            count(*) FILTER (WHERE a.notes LIKE 'SIMULASI DEV:%')::integer AS "simulatedDays",
-            count(*) FILTER (WHERE a.check_in IS NULL AND a.check_out IS NULL)::integer AS "withoutClockTimes"
-       FROM public.payroll_attendance_days a
-       JOIN public.employees e ON e.id=a.employee_id AND e.company_id=a.company_id
-      WHERE a.company_id=$1 AND a.attendance_date >= $2::date
-        AND a.attendance_date <= $3::date
-        AND e.status='active' AND e.deleted_at IS NULL
-      GROUP BY a.employee_id`,
-    [companyId,periodStart,effectiveThrough]);
-  const attendanceByEmployee=new Map(attendance.rows.map(row=>[Number(row.employeeId),row]));
+  let attendanceRows: Array<Record<string, unknown>> = [];
+  try {
+    const attendance=await query(
+      `SELECT a.employee_id AS "employeeId",
+              count(*) FILTER (WHERE a.status='present')::integer AS "presentDays",
+              count(*) FILTER (WHERE a.status='late')::integer AS "lateDays",
+              count(*) FILTER (WHERE a.status='sick')::integer AS "sickDays",
+              count(*) FILTER (WHERE a.status='permitted')::integer AS "permittedDays",
+              count(*) FILTER (WHERE a.status='leave')::integer AS "leaveDays",
+              count(*) FILTER (WHERE a.status='absent')::integer AS "absentDays",
+              count(*)::integer AS "recordedDays",
+              count(*) FILTER (WHERE a.notes LIKE 'SIMULASI DEV:%')::integer AS "simulatedDays",
+              count(*) FILTER (WHERE a.check_in IS NULL AND a.check_out IS NULL)::integer AS "withoutClockTimes"
+         FROM public.payroll_attendance_days a
+         JOIN public.employees e ON e.id=a.employee_id AND e.company_id=a.company_id
+        WHERE a.company_id=$1 AND a.attendance_date >= $2::date
+          AND a.attendance_date <= $3::date
+          AND e.status='active' AND e.deleted_at IS NULL
+        GROUP BY a.employee_id`,
+      [companyId,periodStart,effectiveThrough]);
+    attendanceRows=attendance.rows;
+  } catch (error) {
+    // Attendance is optional, read-only context. A not-yet-applied DEV migration
+    // must not make the authoritative salary/deduction preview unavailable.
+    const code=error && typeof error==="object" && "code" in error
+      ? String((error as {code?:unknown}).code) : "";
+    if (code!=="42P01") throw error;
+  }
+  const attendanceByEmployee=new Map(attendanceRows.map(row=>[Number(row.employeeId),row]));
   const previewRows=preview.rows.map(row=>{
     const summary=attendanceByEmployee.get(Number(row.employeeId));
     const employeeName=row.employeeName.trim().toLowerCase();
