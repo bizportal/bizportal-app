@@ -169,14 +169,17 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
       const actorId=String(req.payrollActor?.id??"").trim();
       const actorEmail=String(req.payrollActor?.email??"").trim().toLowerCase();
       let client:PayrollDbClient|undefined,started=false;
+      let approvalStage="connect";
       try{
         client=await approvalPool().connect();
         await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");started=true;
+        approvalStage="company_scope";
         await setApprovalCompanyScope(client,companyId);
         // The legacy DEV Payroll login also supports unsigned HR review.
         // Never authorize Super Admin approval through that shared login, even
         // if the feature flag is enabled by mistake. A separately provisioned,
         // narrowly scoped writer must be verified inside this transaction.
+        approvalStage="writer_identity";
         if (isDevelopmentEnvironment()) {
           const identity=await client.query(
             "SELECT current_user AS role, current_setting('app.payroll_company_id',true) AS company",
@@ -187,7 +190,9 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
             throw Error("PAYROLL_DEV_APPROVAL_WRITER_ROLE_NOT_VERIFIED");
           }
         }
+        approvalStage="advisory_lock";
         await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)",[companyId,-runId]);
+        approvalStage="draft_lock";
         const run=await client.query(
           "SELECT status,posting_status,accounting_entry_id,payment_entry_id,approved_at,notes FROM public.payroll_runs WHERE company_id=$1 AND id=$2 FOR UPDATE",
           [companyId,runId],
@@ -215,12 +220,14 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           await client.query("ROLLBACK");started=false;res.status(404).json({message:"Periode tidak ditemukan."});return;
         }
         if(!isCleanDraft(run.rows[0])){await client.query("ROLLBACK");started=false;res.status(409).json({message:"Payroll sudah disetujui atau bukan Draft bersih."});return;}
+        approvalStage="snapshot_validation";
         const snapshot=await inspect(async(sql,args)=>client!.query(sql,args),companyId,runId);
         if(!snapshot.canApproveData||snapshot.digest!==digest){
           await client.query("ROLLBACK");started=false;
           res.status(409).json({message:"Data Payroll berubah, belum lengkap, atau reservasi kasbon tidak cocok."});return;
         }
         const receipt=PAYROLL_SUPER_ADMIN_APPROVAL_MARKER+" "+JSON.stringify({actorId,actorEmail,digest,note});
+        approvalStage="approval_update";
         const changed=await client.query(
           `UPDATE public.payroll_runs
               SET status='reviewed',approved_at=now(),
@@ -233,6 +240,7 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
         );
         if(changed.rowCount!==1||!String(changed.rows[0]?.notes??"").includes(receipt)||
           changed.rows[0]?.approved_at==null)throw Error("SUPER_ADMIN_APPROVAL_READBACK_FAILED");
+        approvalStage="commit";
         await client.query("COMMIT");started=false;
         res.setHeader("Cache-Control","no-store");
         res.json({companyId,runId,status:"reviewed",approvedBy:actorEmail,
@@ -242,7 +250,7 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           readyForPayment:false,accountingPosted:false,paid:false});
       }catch(error){
         if(started&&client)try{await client.query("ROLLBACK");}catch{}
-        req.log?.error?.({reason:payrollDevReaderSafeReason(error),companyId,runId},"Super Admin Payroll approval rolled back");
+        req.log?.error?.({reason:payrollDevReaderSafeReason(error),stage:approvalStage,companyId,runId},"Super Admin Payroll approval rolled back");
         res.status(503).json({message:"Persetujuan gagal; transaksi dibatalkan tanpa jurnal atau pembayaran."});
       }finally{client?.release();}
     });
