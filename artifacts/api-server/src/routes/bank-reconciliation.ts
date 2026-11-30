@@ -1258,10 +1258,9 @@ async function loadLocalMatchCandidates(
               where pr.company_id = $1
                 and pr.month = $3
                 and pr.year = $4
-                and (
-                  lower(coalesce(pr.status, '')) in ('approved','posted','paid')
-                  or lower(coalesce(pr.posting_status, '')) = 'posted'
-                )
+                and lower(coalesce(pr.status, '')) in ('approved','posted','paid')
+                and lower(coalesce(pr.posting_status, '')) = 'posted'
+                and pr.accounting_entry_id is not null
                 and coalesce(pi.is_paid, false) = false
                 and abs(pi.net_salary::numeric - $2::numeric) < 0.01
                 and not exists (

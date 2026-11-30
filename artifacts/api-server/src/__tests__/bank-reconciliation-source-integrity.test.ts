@@ -140,6 +140,9 @@ describe("bank reconciliation candidate source integrity", () => {
     expect(source).toContain('candidate.candidateType === "payroll_item"');
     expect(source).toContain("abs(pi.net_salary::numeric - $2::numeric) < 0.01");
     expect(source).toContain("coalesce(pi.is_paid, false) = false");
+    expect(source).toContain("lower(coalesce(pr.posting_status, '')) = 'posted'");
+    expect(source).toContain("and pr.accounting_entry_id is not null");
+    expect(source.slice(source.indexOf("from public.payroll_items pi"),source.indexOf("from public.payroll_items pi")+1800)).not.toContain("or lower(coalesce(pr.posting_status, '')) = 'posted'");
     expect(source).toContain('selectedCandidateType === "payroll_item"');
     expect(source).toContain("configured?.salary_payable_account_id");
     expect(source).toContain("set is_paid=true");
