@@ -95,6 +95,22 @@ function safeFailure(error: unknown): { status: number; code: string; message: s
   return { status: 503, code: "PAYROLL_POSTING_UNAVAILABLE", message: "Posting Payroll belum tersedia atau gagal. Periksa status sebelum mencoba ulang." };
 }
 
+/** Bounded server-only diagnostic. Never log raw errors, SQL, actor, or financial payloads. */
+export function payrollPostingSafeDiagnostic(error: unknown): { stage: "transaction"; reason: "integrity_guard" | "permission_denied" | "sql_failed" | "database_unavailable" | "transaction_conflict" | "unexpected" } {
+  const value = error as { code?: unknown; message?: unknown } | null;
+  const code = typeof value?.code === "string" ? value.code : "";
+  const message = typeof value?.message === "string" ? value.message : "";
+  if (code === "42501") return { stage: "transaction", reason: "permission_denied" };
+  if (["40001", "40P01", "55P03"].includes(code)) return { stage: "transaction", reason: "transaction_conflict" };
+  if (/^08[0-9A-Z]{3}$/.test(code) || ["57P01", "57P03", "53300"].includes(code))
+    return { stage: "transaction", reason: "database_unavailable" };
+  if (/^(22|23|25|2F|3D|3F|42|44|0A)[0-9A-Z]{3}$/.test(code))
+    return { stage: "transaction", reason: "sql_failed" };
+  if (/^PAYROLL_(ATOMIC|HANDOFF)_[A-Z_]+$/.test(message))
+    return { stage: "transaction", reason: "integrity_guard" };
+  return { stage: "transaction", reason: "unexpected" };
+}
+
 export function createPayrollAtomicAccountingRouter(): IRouter {
   const router: IRouter = Router();
   if (!enabled()) return router;
@@ -137,7 +153,7 @@ export function createPayrollAtomicAccountingRouter(): IRouter {
         reused: result.reused, accountingPosted: true, salaryPaid: false });
     } catch (error) {
       const failure = safeFailure(error);
-      req.log?.warn?.({ code: failure.code }, "DEV Payroll accounting request denied or failed");
+      req.log?.warn?.({ code: failure.code, ...payrollPostingSafeDiagnostic(error) }, "DEV Payroll accounting request denied or failed");
       res.status(failure.status).json({ code: failure.code, message: failure.message });
     }
   });
