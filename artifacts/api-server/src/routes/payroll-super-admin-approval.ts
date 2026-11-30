@@ -250,8 +250,15 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           readyForPayment:false,accountingPosted:false,paid:false});
       }catch(error){
         if(started&&client)try{await client.query("ROLLBACK");}catch{}
-        req.log?.error?.({reason:payrollDevReaderSafeReason(error),stage:approvalStage,companyId,runId},"Super Admin Payroll approval rolled back");
-        res.status(503).json({message:"Persetujuan gagal; transaksi dibatalkan tanpa jurnal atau pembayaran."});
+        const reason=payrollDevReaderSafeReason(error);
+        req.log?.error?.({reason,stage:approvalStage,companyId,runId},"Super Admin Payroll approval rolled back");
+        // Hostinger's runtime log export only includes the log message. Expose
+        // fixed, sanitized diagnostic tokens to the signed DEV caller only.
+        res.setHeader("Cache-Control","no-store");
+        res.status(503).json({
+          message:"Persetujuan gagal; transaksi dibatalkan tanpa jurnal atau pembayaran.",
+          ...(isDevelopmentEnvironment()?{diagnostic:{stage:approvalStage,reason}}:{}),
+        });
       }finally{client?.release();}
     });
 }
