@@ -153,8 +153,12 @@ export function createPayrollAtomicAccountingRouter(): IRouter {
         reused: result.reused, accountingPosted: true, salaryPaid: false });
     } catch (error) {
       const failure = safeFailure(error);
-      req.log?.warn?.({ code: failure.code, ...payrollPostingSafeDiagnostic(error) }, "DEV Payroll accounting request denied or failed");
-      res.status(failure.status).json({ code: failure.code, message: failure.message });
+      const diagnostic = payrollPostingSafeDiagnostic(error);
+      req.log?.warn?.({ code: failure.code, ...diagnostic }, "DEV Payroll accounting request denied or failed");
+      // DEV-only bounded diagnostic for Hostinger's message-only log exports.
+      // Do not return SQLSTATE, raw error text, query, actor, account, or secrets.
+      res.status(failure.status).json({ code: failure.code, message: failure.message,
+        ...(process.env.APP_ENV === "development" && failure.status === 503 ? { diagnostic } : {}) });
     }
   });
   return router;

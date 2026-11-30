@@ -60,6 +60,15 @@ describe("bounded settlement failure diagnostics", () => {
     expect(payrollPostingSafeDiagnostic(Error("private unexpected"))).toEqual({stage:"transaction",reason:"unexpected"});
   });
 });
+describe("DEV-only bounded posting error response", () => {
+  it("returns a safe reason without raw SQL or error text", async () => {
+    await start();state.error="PAYROLL_ATOMIC_ACCOUNT_ID_INVALID";
+    const response=await post();expect(response.status).toBe(503);
+    const data=await response.json();
+    expect(data).toMatchObject({code:"PAYROLL_POSTING_UNAVAILABLE",diagnostic:{stage:"transaction",reason:"integrity_guard"}});
+    expect(JSON.stringify(data)).not.toContain("ACCOUNT_ID_INVALID");
+  });
+});
 describe("DEV signed Payroll accounting HTTP boundary", () => {
   it.each(["production", ""])("has no route or binding in APP_ENV=%s", async env => {
     vi.stubEnv("APP_ENV", env);const api = await start(false);
