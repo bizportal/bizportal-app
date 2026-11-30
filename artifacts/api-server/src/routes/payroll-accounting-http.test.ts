@@ -50,6 +50,16 @@ beforeEach(() => {
 });
 afterEach(async () => { if (server) { server.closeAllConnections();await new Promise<void>(resolve => server!.close(() => resolve()));server = undefined; }vi.unstubAllEnvs(); });
 
+describe("bounded settlement failure diagnostics", () => {
+  it("classifies SQLSTATE without exposing raw details", async () => {
+    const { payrollPostingSafeDiagnostic } = await import("./payroll-accounting-http");
+    expect(payrollPostingSafeDiagnostic({code:"42501",detail:"secret"})).toEqual({stage:"transaction",reason:"permission_denied"});
+    expect(payrollPostingSafeDiagnostic({code:"42703",query:"private"})).toEqual({stage:"transaction",reason:"sql_failed"});
+    expect(payrollPostingSafeDiagnostic({code:"40001"})).toEqual({stage:"transaction",reason:"transaction_conflict"});
+    expect(payrollPostingSafeDiagnostic(Error("PAYROLL_ATOMIC_MAPPING_NOT_UNIQUE_OR_COMPLETE"))).toEqual({stage:"transaction",reason:"integrity_guard"});
+    expect(payrollPostingSafeDiagnostic(Error("private unexpected"))).toEqual({stage:"transaction",reason:"unexpected"});
+  });
+});
 describe("DEV signed Payroll accounting HTTP boundary", () => {
   it.each(["production", ""])("has no route or binding in APP_ENV=%s", async env => {
     vi.stubEnv("APP_ENV", env);const api = await start(false);
