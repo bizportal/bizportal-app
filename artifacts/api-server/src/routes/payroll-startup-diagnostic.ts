@@ -41,6 +41,14 @@ export function payrollStartupReason(error: unknown): PayrollStartupReason {
     case "57014": case "42601": case "42P01": case "42703": case "42883":
       return "sql_failed";
     default:
+      // PostgreSQL SQLSTATE classes are standardized and safe to classify.
+      // Never expose the raw error, SQL text, identifiers, or connection data.
+      if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) {
+        if (code.startsWith("28")) return "auth_failed";
+        if (code.startsWith("08")) return "database_unavailable";
+        if (["22", "23", "25", "2F", "3D", "3F", "42", "44", "0A"].some(prefix => code.startsWith(prefix)))
+          return "sql_failed";
+      }
       // pg can report its own bounded connection timeout without a SQLSTATE.
       if (error instanceof Error && ["timeout expired", "Connection terminated due to connection timeout"].includes(error.message))
         return "connection_timeout";
