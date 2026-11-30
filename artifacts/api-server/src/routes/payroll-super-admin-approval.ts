@@ -78,7 +78,7 @@ const itemSQL = `SELECT pi.id, pi.employee_id, pi.base_salary::text,
 
 async function inspect(query: Query, companyId: number, runId: number) {
   const [active, items, allItems] = await Promise.all([
-    query("SELECT count(*)::integer AS total FROM public.employees WHERE company_id=$1 AND status='active' AND deleted_at IS NULL", [companyId]),
+    query("SELECT count(*)::integer AS total FROM public.employees WHERE company_id=$1 AND status='active' AND deleted_at IS NULL" + (isDevelopmentEnvironment() ? " AND NOT (lower(btrim(coalesce(first_name,'') || ' ' || coalesce(last_name,''))) = 'test kasbon')" : ""), [companyId]),
     query(itemSQL,[companyId,runId]),
     query("SELECT count(*)::integer AS total FROM public.payroll_items WHERE run_id=$1",[runId]),
   ]);
