@@ -17,7 +17,12 @@ export function PayrollAccountingPostingPanel({companyId,runId,canPostAccounting
     const data=await response.json().catch(()=>null);
     if(!response.ok){
       const code=typeof data?.code==="string"&&/^[A-Z][A-Z0-9_]{1,79}$/.test(data.code)?` (${data.code})`:"";
-      throw Error(`${typeof data?.message==="string"?data.message:`HTTP ${response.status}`}${code}`);
+      const safeReasons=["integrity_guard","permission_denied","sql_failed","database_unavailable","transaction_conflict","unexpected"];
+      const diagnostic=data?.diagnostic;
+      const reason=import.meta.env.DEV&&response.status===503&&
+        diagnostic?.stage==="transaction"&&safeReasons.includes(diagnostic?.reason)
+        ?` [transaction: ${diagnostic.reason}]`:"";
+      throw Error(`${typeof data?.message==="string"?data.message:`HTTP ${response.status}`}${code}${reason}`);
     }
     if(data?.companyId!==companyId||data?.runId!==runId)throw Error("Lingkup Payroll tidak sesuai.");
     return data;

@@ -30,6 +30,20 @@ describe("PayrollAccountingPostingPanel",()=>{
     fireEvent.click(screen.getByRole("button",{name:"Periksa snapshot yang disetujui"}));
     expect((await screen.findByRole("alert")).textContent).toContain("PAYROLL_POSTING_UNAVAILABLE");
   });
+  it("shows bounded DEV posting reason but not arbitrary backend diagnostics",async()=>{
+    const fetcher=vi.fn(async(_url:string,opts?:RequestInit)=>opts?.method==="POST"?
+      {ok:false,status:503,json:async()=>({code:"PAYROLL_POSTING_UNAVAILABLE",message:"Posting Payroll belum tersedia atau gagal.",diagnostic:{stage:"transaction",reason:"integrity_guard",sql:"SECRET"}})}:
+      {ok:true,json:async()=>preview});
+    vi.stubGlobal("fetch",fetcher);vi.stubGlobal("confirm",vi.fn(()=>true));
+    render(<PayrollAccountingPostingPanel companyId={1} runId={8} canPostAccounting onPosted={async()=>{}}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Periksa snapshot yang disetujui"}));
+    const post=await screen.findByRole("button",{name:"Posting Jurnal Akrual"});
+    fireEvent.change(screen.getByLabelText("Tanggal jurnal akrual"),{target:{value:"2026-11-30"}});
+    fireEvent.click(post);
+    const alert=await screen.findByRole("alert");
+    expect(alert.textContent).toContain("transaction: integrity_guard");
+    expect(alert.textContent).not.toContain("SECRET");
+  });
   it("refuses a changed approved snapshot",async()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({...preview,approvedSnapshotMatches:false})})));
     render(<PayrollAccountingPostingPanel companyId={1} runId={8} canPostAccounting onPosted={async()=>{}}/>);
