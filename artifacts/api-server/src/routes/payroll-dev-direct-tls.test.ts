@@ -57,6 +57,8 @@ describe("dedicated Payroll DEV direct TLS", () => {
       const opts=(p as unknown as PgPoolInternals).options;
       const client=new (p as unknown as PgPoolInternals).Client(opts);
       expect(client.connectionParameters.ssl).toMatchObject({rejectUnauthorized:true,servername:"aws-1-ap-southeast-2.pooler.supabase.com"});
+      expect(new X509Certificate((client.connectionParameters.ssl as EffectiveTls).ca!).fingerprint256)
+        .toBe("80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA");
     }finally{await p.end();}
     expect(()=>createDedicatedPayrollPool(approver.replace("5432","6543"),"bizportal_payroll_approver_dev")).toThrow();
     expect(()=>createDedicatedPayrollPool(approver.replace("sslmode=require","sslmode=disable"),"bizportal_payroll_approver_dev")).toThrow();

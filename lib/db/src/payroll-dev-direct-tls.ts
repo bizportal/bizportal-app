@@ -51,7 +51,7 @@ export function payrollDedicatedConnectionConfig(connectionString: string, appEn
     // and shared-pooler endpoints. The pooler is IPv4 reachable, but still
     // uses the same project CA verification; relying on the Hostinger system
     // trust store alone can fail the Settlement startup preflight.
-    ssl: { ...(settlement || !writerPooler ? { ca: SUPABASE_CA } : {}),
+    ssl: { ...(settlement || approver || !writerPooler ? { ca: SUPABASE_CA } : {}),
       rejectUnauthorized: true, servername: u.hostname },
   };
 }
