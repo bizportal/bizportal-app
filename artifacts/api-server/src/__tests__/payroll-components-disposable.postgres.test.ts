@@ -183,7 +183,7 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
       GRANT SELECT(id,company_id,status,posting_status,approved_at,accounting_entry_id,payment_entry_id,notes)
         ON public.payroll_runs TO bizportal_payroll_approver_dev;
       GRANT UPDATE(status,approved_at,notes) ON public.payroll_runs TO bizportal_payroll_approver_dev;
-      GRANT SELECT(id,company_id,status,deleted_at) ON public.employees TO bizportal_payroll_approver_dev;
+      GRANT SELECT(id,company_id,first_name,last_name,status,deleted_at) ON public.employees TO bizportal_payroll_approver_dev;
       GRANT SELECT(id,run_id,employee_id,base_salary,allowance,gross_salary,bpjs_jht_employee,bpjs_kes_employee,
         pph21,other_deductions,kasbon_deduction,total_deductions,net_salary,is_paid)
         ON public.payroll_items TO bizportal_payroll_approver_dev;
