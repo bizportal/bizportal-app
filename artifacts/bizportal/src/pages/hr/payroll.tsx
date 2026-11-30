@@ -42,7 +42,11 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.message || payload.error || `HTTP ${response.status}`);
+  if (!response.ok) {
+    const code = typeof payload.code === "string" && /^[A-Z][A-Z0-9_]{1,79}$/.test(payload.code)
+      ? ` (${payload.code})` : "";
+    throw new Error(`${typeof payload.message === "string" ? payload.message : typeof payload.error === "string" ? payload.error : `HTTP ${response.status}`}${code}`);
+  }
   return payload as T;
 }
 

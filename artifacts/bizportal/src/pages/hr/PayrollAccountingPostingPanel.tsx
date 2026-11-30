@@ -15,7 +15,10 @@ export function PayrollAccountingPostingPanel({companyId,runId,canPostAccounting
     const response=await fetch(url(suffix),{credentials:"include",cache:"no-store",
       ...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
     const data=await response.json().catch(()=>null);
-    if(!response.ok)throw Error(data?.message??`HTTP ${response.status}`);
+    if(!response.ok){
+      const code=typeof data?.code==="string"&&/^[A-Z][A-Z0-9_]{1,79}$/.test(data.code)?` (${data.code})`:"";
+      throw Error(`${typeof data?.message==="string"?data.message:`HTTP ${response.status}`}${code}`);
+    }
     if(data?.companyId!==companyId||data?.runId!==runId)throw Error("Lingkup Payroll tidak sesuai.");
     return data;
   }
