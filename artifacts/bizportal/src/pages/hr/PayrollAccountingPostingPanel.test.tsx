@@ -24,6 +24,12 @@ describe("PayrollAccountingPostingPanel",()=>{
       method:"POST",body:JSON.stringify({expectedDigest:preview.digest,postingDate:"2026-11-30"})}));
     expect(await screen.findByText("Jurnal akrual tercatat. Gaji belum dibayar.")).toBeTruthy();
   });
+  it("shows only bounded backend error code for a failed preview",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>({ok:false,status:503,json:async()=>({code:"PAYROLL_POSTING_UNAVAILABLE",message:"Posting Payroll belum tersedia atau gagal."})})));
+    render(<PayrollAccountingPostingPanel companyId={1} runId={8} canPostAccounting onPosted={async()=>{}}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Periksa snapshot yang disetujui"}));
+    expect((await screen.findByRole("alert")).textContent).toContain("PAYROLL_POSTING_UNAVAILABLE");
+  });
   it("refuses a changed approved snapshot",async()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({...preview,approvedSnapshotMatches:false})})));
     render(<PayrollAccountingPostingPanel companyId={1} runId={8} canPostAccounting onPosted={async()=>{}}/>);
