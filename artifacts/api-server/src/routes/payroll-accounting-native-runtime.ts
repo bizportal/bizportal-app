@@ -3,6 +3,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
+import { readProdSettlementConfig } from "./payroll-prod-settlement-config";
 import { bindDevPayrollAtomicHttpRuntime } from "./payroll-accounting-http";
 import type { TransactionBoundPayrollWriter } from "./payroll-accounting-transaction";
 import { PayrollStartupDiagnosticError, payrollStartupReason, type PayrollStartupStage } from "./payroll-startup-diagnostic";
@@ -21,7 +22,23 @@ const enabled = () => process.env.APP_ENV === "development" &&
 export async function loadDevPayrollNativeArtifact(
   artifactPath: string, expectedSha256: string,
 ): Promise<TransactionBoundPayrollWriter> {
-  if (!enabled()) throw Error("PAYROLL_NATIVE_RUNTIME_DISABLED");
+  return loadVerifiedArtifact(artifactPath, expectedSha256, enabled);
+}
+
+/** PROD uses the same byte verifier, deriving the path and independent pin
+ * only from validated production configuration. Not mounted by startup yet.
+ */
+export async function loadProdPayrollNativeArtifact(): Promise<TransactionBoundPayrollWriter> {
+  const config = readProdSettlementConfig(process.env);
+  if (!config) throw Error("PAYROLL_NATIVE_RUNTIME_DISABLED");
+  const key = JSON.stringify(config);
+  return loadVerifiedArtifact(config.artifactPath, config.expectedSha256,
+    () => JSON.stringify(readProdSettlementConfig(process.env)) === key);
+}
+async function loadVerifiedArtifact(
+  artifactPath: string, expectedSha256: string, gate: () => boolean,
+): Promise<TransactionBoundPayrollWriter> {
+  if (!gate()) throw Error("PAYROLL_NATIVE_RUNTIME_DISABLED");
   if (typeof artifactPath !== "string" || !isAbsolute(artifactPath) || !artifactPath.endsWith(".mjs") ||
       typeof expectedSha256 !== "string" || !/^[0-9a-f]{64}$/.test(expectedSha256))
     throw Error("PAYROLL_NATIVE_ARTIFACT_REJECTED");
@@ -46,11 +63,11 @@ export async function loadDevPayrollNativeArtifact(
     } finally { await file.close(); }
     stage = "artifact_hash";
     if (createHash("sha256").update(bytes).digest("hex") !== expectedSha256) throw Error("HASH_REJECTED");
-    if (!enabled()) throw Error("GATE_CHANGED");
+    if (!gate()) throw Error("GATE_CHANGED");
     stage = "artifact_import";
     const loaded = await import(/* @vite-ignore */ "data:text/javascript;base64," + bytes.toString("base64"));
     stage = "artifact_contract";
-    if (!enabled() || loaded.nativeArtifactContract !== "payroll-native-accrual-artifact-v1" ||
+    if (!gate() || loaded.nativeArtifactContract !== "payroll-native-accrual-artifact-v1" ||
         JSON.stringify(Object.keys(loaded).sort()) !== JSON.stringify(["PayrollJournalService", "nativeArtifactContract"]) ||
         loaded.PayrollJournalService?.transactionalAccrualVersion !== "payroll-accrual-atomic-v1" ||
         typeof loaded.PayrollJournalService.postAccrualJournal !== "function" ||
