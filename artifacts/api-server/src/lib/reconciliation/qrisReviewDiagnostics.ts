@@ -42,6 +42,7 @@ type QrisPaymentRow = {
   end_time: string | null;
   mdr_rate: string | number | null;
   mdr_amount: string | number | null;
+  posted_wrong_day_batch_id?: number | null;
 };
 
 const HISTORICAL_SOURCE = "historical_qris_review_snapshot";
@@ -321,7 +322,8 @@ async function loadLiveQrisPayments(
        sb.start_time::text as start_time,
        sb.end_time::text as end_time,
        coalesce(sp.mdr_rate, config.mdr_rate, 0.007)::numeric as mdr_rate,
-       sp.mdr_amount as mdr_amount
+       sp.mdr_amount as mdr_amount,
+       wrong_day.id as posted_wrong_day_batch_id
      from sport_center.sport_payments sp
      join sport_center.sport_bookings sb on sb.id = sp.booking_id
      left join sport_center.facilities facility on facility.id = sb.facility_id
@@ -348,6 +350,21 @@ async function loadLiveQrisPayments(
           settlement_config.id desc
         limit 1
      ) config on true
+     left join lateral (
+       select psb.id
+         from sport_center.payment_settlement_items psi
+         join sport_center.payment_settlement_batches psb on psb.id = psi.settlement_id
+         join sport_center.accounting_journals sj on sj.id = psb.settlement_journal_id
+        where psi.payment_id = sp.id
+          and psi.item_status = 'active'
+          and psb.status = 'posted'
+          and sj.status = 'posted'
+          and psb.company_id = sp.company_id
+          and psb.settlement_date::text <> sp.expected_settlement_date::text
+          and psb.bank_mutation_id is null
+          and psb.canonical_bank_mutation_id is null
+        order by psb.id desc limit 1
+     ) wrong_day on true
      where sp.company_id = any($1::int[])
        and (
          $4::int is null
@@ -367,14 +384,22 @@ async function loadLiveQrisPayments(
        and lower(coalesce(sp.payment_method, '')) = 'qris'
        and lower(coalesce(sp.settlement_status::text, 'unsettled')) = 'unsettled'
        and nullif(sp.expected_settlement_date, '')::date between $2::date and $3::date
-       and not exists (
-         select 1
-           from sport_center.payment_settlement_items psi
-           join sport_center.payment_settlement_batches psb
-             on psb.id = psi.settlement_id
-          where psi.payment_id = sp.id
-            and psi.item_status = 'active'
-            and lower(coalesce(psb.status::text, '')) in ('draft', 'calculated', 'posted', 'reconciled')
+       and (
+         not exists (
+           select 1
+             from sport_center.payment_settlement_items psi
+             join sport_center.payment_settlement_batches psb on psb.id = psi.settlement_id
+            where psi.payment_id = sp.id and psi.item_status = 'active'
+              and psb.status in ('draft','calculated','posted','reconciled')
+         )
+         or (wrong_day.id is not null and not exists (
+           select 1
+             from sport_center.payment_settlement_items other_item
+             join sport_center.payment_settlement_batches other_batch on other_batch.id = other_item.settlement_id
+            where other_item.payment_id = sp.id and other_item.item_status = 'active'
+              and other_batch.status in ('draft','calculated','posted','reconciled')
+              and other_batch.id <> wrong_day.id
+         ))
        )
      order by sp.expected_settlement_date, sp.id`,
     [companyIds, fromDate, toDate, bankAccountId ?? null],
@@ -433,6 +458,7 @@ function synthesizeDiagnostic(
     selected.map((payment) => [String(payment.id), safeNumber(payment.amount) ?? 0]),
   );
 
+  const postedWrongDay = selected.filter(payment => payment.posted_wrong_day_batch_id != null);
   const dateMatch =
     selected.length > 0
     && settlementDate != null
@@ -443,7 +469,7 @@ function synthesizeDiagnostic(
     mutation_id: mutation.id,
     company_id: mutation.company_id,
     provider_code: "mandiri_direct",
-    mutation_source_classification: "QRIS_LIVE_REVIEW",
+    mutation_source_classification: postedWrongDay.length > 0 ? "QRIS_POSTED_WRONG_DAY_REVIEW" : "QRIS_LIVE_REVIEW",
     source_date: settlementDate,
     estimated_settlement_date: settlementDate,
     gross_amount: gross,
@@ -453,8 +479,10 @@ function synthesizeDiagnostic(
     observed_deduction: mdr,
     effective_deduction_rate: gross > 0 ? mdr / gross : null,
     reconciliation_status: "REVIEW",
-    confidence: exactAmountMatch ? 0.95 : selected.length > 0 ? 0.6 : 0.2,
-    review_reason: exactAmountMatch
+    confidence: postedWrongDay.length > 0 ? 0.1 : exactAmountMatch ? 0.95 : selected.length > 0 ? 0.6 : 0.2,
+    review_reason: postedWrongDay.length > 0
+      ? `Payment ${postedWrongDay.map(p => p.booking_number ?? p.id).join(', ')} masih terikat ke settlement POSTED pada tanggal berbeda (batch ${postedWrongDay.map(p=>p.posted_wrong_day_batch_id).join(', ')}). Nominal cocok bukan persetujuan; koreksi jurnal/settlement resmi diperlukan sebelum approve.`
+      : exactAmountMatch
       ? (dateMatch
           ? "Payment QRIS live membentuk nominal netto dan tanggal settlement yang tepat sama dengan mutasi bank. Kandidat siap dipersiapkan menjadi settlement canonical."
           : "Payment QRIS live membentuk nominal netto yang tepat sama dengan mutasi bank, tetapi tanggal settlement sumber berbeda. Booking tetap ditampilkan untuk review; metadata tanggal harus diselaraskan sebelum approve.")
@@ -470,7 +498,9 @@ function synthesizeDiagnostic(
     diagnostic_payment_count: selected.length,
     diagnostic_has_expected_dates:
       selected.length > 0 && expectedDates.length === selected.length,
-    diagnostic_date_match: dateMatch,
+    diagnostic_date_match: dateMatch && postedWrongDay.length === 0,
+    posted_wrong_day_payment_ids: postedWrongDay.map(p => p.id),
+    posted_wrong_day_batch_ids: postedWrongDay.map(p => p.posted_wrong_day_batch_id),
     diagnostic_amount_difference: difference,
     diagnostic_bank_date: settlementDate,
     candidate_source: LIVE_SOURCE,
