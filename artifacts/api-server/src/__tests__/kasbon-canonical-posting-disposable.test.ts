@@ -353,6 +353,21 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     expect((await db.query("SELECT candidate_id,candidate_type FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows).toEqual([{candidate_id:"52",candidate_type:"payroll_item"}]);
   });
 
+  it("excludes approved payroll without a posted accrual journal from real bank matching",async()=>{
+    await seedDiscovery();
+    await db.query(`
+      INSERT INTO public.payroll_runs VALUES(51,1,11,2026,'approved','pending',NULL);
+      INSERT INTO public.employees(id,company_id,first_name,last_name) VALUES(21,1,'Fixtureperson','Employee');
+      INSERT INTO public.payroll_items VALUES(52,51,21,500000,false);
+      UPDATE public.bank_mutations SET description='Gaji Fixtureperson November 2026' WHERE id=33;
+    `);
+    expect(await discover(33,"Gaji Fixtureperson November 2026")).toBe("unmatched");
+    expect((await db.query("SELECT count(*)::int n FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].n).toBe(0);
+    await db.query("UPDATE public.payroll_runs SET posting_status='posted',accounting_entry_id=688 WHERE id=51");
+    expect(await discover(33,"Gaji Fixtureperson November 2026")).toBe("matched");
+    expect((await db.query("SELECT candidate_type,candidate_id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows).toEqual([{candidate_type:"payroll_item",candidate_id:"52"}]);
+  });
+
   // The next stage reuses the original Payroll source loader + effective-dated
   // salary overlay, not a second calculation engine. No payroll writers.
   async function seedPayrollPlan(){
