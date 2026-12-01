@@ -2,6 +2,8 @@ import { Router, type IRouter, type Request, type Response, type NextFunction } 
 import { pool } from "@workspace/db";
 import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview";
 import { createPayrollAtomicAccountingRouter, payrollAtomicAccountingReady } from "./payroll-accounting-http";
+import { createProdPayrollAtomicAccountingRouter, prodPayrollAccountingReady } from "./payroll-prod-accounting-http";
+import { isProdPayrollOtpSession, isPinnedProdPayrollSuperAdmin, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
 import { createPayrollFinancialPeriodRouter } from "./payroll-financial-period-http";
 import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope, payrollDedicatedEnabled } from "./payroll-db";
 import { authorizePayrollCompany } from "./payroll-access";
@@ -23,7 +25,7 @@ import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEn
  * DO NOT fabricate calculated or paid statuses from a reduced implementation.
  */
 const router: IRouter = Router();
-type PayrollRequest = Request & { payrollActor?: DevAuthUser; payrollCompanyId?: number; payrollSignedSession?: boolean };
+type PayrollRequest = Request & { payrollActor?: DevAuthUser; payrollCompanyId?: number; payrollSignedSession?: boolean; payrollProdOtpVerified?: boolean };
 async function authorize(request: PayrollRequest, response: Response, next: NextFunction): Promise<void> {
   try {
     // BizPortal uses Supabase-exchanged application sessions in both DEV and PROD.
@@ -38,6 +40,7 @@ async function authorize(request: PayrollRequest, response: Response, next: Next
     request.payrollActor = actor;
     request.payrollSignedSession = session !== null && session !== undefined;
     request.payrollCompanyId = companyId;
+    request.payrollProdOtpVerified = isProdPayrollOtpSession(session) && isPinnedProdPayrollSuperAdmin(actor) && companyId===PROD_PAYROLL_COMPANY_ID;
     next();
   } catch (error) {
     request.log.error({ error }, "Payroll authorization error");
@@ -76,6 +79,7 @@ function serializeRun(row: Record<string, unknown>) {
 
 // Each legacy financial writer retains its own verified-session, origin, and DEV gates.
 router.use(createPayrollAtomicAccountingRouter());
+router.use(createProdPayrollAtomicAccountingRouter());
 router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
 registerPayrollAttendanceRoutes(router);
@@ -179,9 +183,10 @@ router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
       && !!process.env.PAYROLL_DEV_FINANCIAL_SETUP_ALLOWED_ORIGIN?.trim()
       && isSignedOtpDevEnabled() && req.payrollSignedSession === true
       && req.payrollActor?.role === "super_admin" && payrollDedicatedEnabled(),
-    canPostAccounting: isDevelopmentEnvironment()
+    canPostAccounting: (isDevelopmentEnvironment()
       && req.payrollActor?.role.toLowerCase() === "super_admin"
-      && req.payrollSignedSession === true && payrollAtomicAccountingReady(),
+      && req.payrollSignedSession === true && payrollAtomicAccountingReady())
+      || (req.payrollProdOtpVerified === true && prodPayrollAccountingReady()),
     canCalculate: false,
     canApprove: false,
     canPay: false,
