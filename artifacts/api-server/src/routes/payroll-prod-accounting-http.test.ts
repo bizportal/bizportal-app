@@ -128,6 +128,26 @@ describe("PROD payroll HTTP with real signed session verification (writer bounda
       companyId:1,runId:32,...validBody,actor:{id:"fixture-admin",email:"admin@example.test",role:"super_admin"},
     },expect.any(Function));
   });
+  it("accepts only the exact role-bound Owner OTP session and forwards Owner to the atomic writer",async()=>{
+    vi.stubEnv("BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD","owner");
+    state.role="owner";
+    await start();
+    // An unbound signed cookie and a cookie carrying the old Super Admin role
+    // cannot be reused after the account's role pin changes.
+    expect((await post({cookie:cookie(true)})).status).toBe(401);
+    expect((await post({cookie:cookie(true,{payrollAuthRole:"super_admin"})})).status).toBe(401);
+    const ownerCookie=cookie(true,{payrollAuthRole:"owner"});
+    const response=await post({cookie:ownerCookie});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ok:true,companyId:1,runId:32,entryId:801,reused:false,accountingPosted:true,salaryPaid:false});
+    expect(state.query).toHaveBeenCalledWith(expect.stringContaining("where u.id = $1"),["fixture-admin","admin@example.test"]);
+    expect(state.post).toHaveBeenCalledWith(state.binding.pool,state.binding.writer,{
+      companyId:1,runId:32,...validBody,actor:{id:"fixture-admin",email:"admin@example.test",role:"owner"},
+    },expect.any(Function));
+    const gate=state.post.mock.calls[0][3] as ()=>void;
+    expect(()=>gate()).not.toThrow();
+    expect(state.role).toBe("owner");
+  });
   it("checks release switch again before commit and never returns success on gate change",async()=>{
     await start();state.disableBeforeCommit=true;
     const res=await post({cookie:cookie()});expect(res.status).toBe(503);
