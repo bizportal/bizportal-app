@@ -138,6 +138,7 @@ describe("local production email OTP authentication", () => {
     delete process.env.PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED;
     delete process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_PROD;
     delete process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_PROD;
+    delete process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD;
   });
 
   afterAll(async () => {
@@ -388,4 +389,23 @@ describe("local production email OTP authentication", () => {
     expect(response.headers["set-cookie"]).toBeUndefined();
   });
 
+  it("issues an Owner Payroll marker only for the explicitly designated existing Owner",async()=>{
+    activeRole="owner";
+    process.env.PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED="true";
+    process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_PROD="admin-1";
+    process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_PROD="admin@example.com";
+    process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD="owner";
+    const verified=await request(server,"/auth/email-otp/verify",{email:"admin@example.com",code:"123456"});
+    expect(verified.status).toBe(200);
+    const cookie=(verified.headers["set-cookie"]?.[0]??"").split(";")[0];
+    const auth=await import("./dev-auth");
+    const session=auth.getProductionSession({headers:{cookie}} as Parameters<typeof auth.getProductionSession>[0]);
+    expect(session).toMatchObject({authMethod:"payroll_email_otp",payrollAuthRole:"owner"});
+    expect(await auth.getProductionPayrollOtpActor(session)).toMatchObject({id:"admin-1",role:"owner"});
+    activeRole="super_admin";
+    expect(await auth.getProductionPayrollOtpActor(session)).toBeNull();
+    activeRole="owner";
+    delete process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD;
+    expect(await auth.getProductionPayrollOtpActor(session)).toBeNull();
+  });
 });
