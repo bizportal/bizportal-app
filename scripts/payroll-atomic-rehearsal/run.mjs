@@ -72,6 +72,29 @@ try {
   b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:stubs[a.path],loader:'js',resolveDir:api}));
   b.onLoad({filter:/.*/,namespace:'unavailable'},a=>({contents:`throw Error('UNEXPECTED_UNMIGRATED_DEPENDENCY'); export const unavailable=true;`,loader:'js'}));
  }};}
+ // These adapters are compiled exclusively into the already loopback-guarded
+ // disposable PROD rehearsal bundle, not into the shipped API.
+ function prodHttpFixtureBoundaries(){return {name:'prod-http-disposable-boundaries',setup(b){
+  b.onResolve({filter:/^@workspace\/db$/},args=>{
+   const name=path.basename(args.importer);
+   if(['dev-auth.ts','local-production-auth.ts','payroll-prod-settlement-bootstrap.ts'].includes(name))
+    return {path:'db',namespace:'prod-http-fixture'};
+   return null;
+  });
+  b.onResolve({filter:/smtp$/},args=>path.basename(args.importer)==='local-production-auth.ts'?
+   {path:'smtp',namespace:'prod-http-fixture'}:null);
+  b.onLoad({filter:/.*/,namespace:'prod-http-fixture'},args=>({
+   loader:'js',
+   contents:args.path==='smtp'?`
+    export async function sendAdminLoginOtpEmail(email,code){await globalThis.__payrollProdHttpFixture.deliver(email,code);}
+   `:`
+    export const pool={query:(...args)=>globalThis.__payrollProdHttpFixture.query(...args)};
+    export function getRuntimeDatabaseUrl(){throw Error('DISPOSABLE_SHARED_DATABASE_URL_FORBIDDEN');}
+    export function readSecret(name){return globalThis.__payrollProdHttpFixture.readSecret(name);}
+    export function createProdPayrollSettlementPool(url){return globalThis.__payrollProdHttpFixture.createPool(url);}
+   `
+  }));
+ }};}
  const builds=suite==='triggers'?[[baselineLib,baseOut],[fixedLib,fixedOut],[previousLib,previousOut]]:(suite==='packaged'||suite==='prod-profile')?[[baselineLib,baseOut]]:[[baselineLib,baseOut],[fixedLib,fixedOut]];
  for(const [lib,out] of builds){
   await build({stdin:{contents:`export {postEntryWithClient} from ${JSON.stringify(lib+'/accounting.ts')}; export {PayrollJournalService} from ${JSON.stringify(lib+'/payroll/PayrollJournalService.ts')};`,resolveDir:api,loader:'ts'},outfile:out,bundle:true,platform:'node',format:'esm',logLevel:'silent',external:['drizzle-orm','drizzle-orm/*','pg'],nodePaths:[api+'/node_modules',root+'/node_modules'],plugins:[boundaryPlugin()]});
@@ -179,11 +202,15 @@ assert.equal(prodConfig.PROD_SETTLEMENT_NATIVE_PIN,${JSON.stringify(artifactHash
 `);
   if(!harness.includes('assert.match(version,/^16\\./)'))throw Error('PROD_PROFILE_PG_VERSION_ANCHOR_CHANGED');
   harness=harness.replace('assert.match(version,/^16\\./)','assert.match(version,/^17\\./)');
-  harness+=fs.readFileSync(root+'/scripts/payroll-prod-promotion/atomic-profile-postgres-tests.ts','utf8');
+  const prodTests=fs.readFileSync(root+'/scripts/payroll-prod-promotion/atomic-profile-postgres-tests.ts','utf8');
+  const endMarker=" console.log('PROD_ATOMIC_PROFILE_POSTGRES_PASS'";
+  const endAt=prodTests.indexOf(endMarker);
+  if(endAt<0)throw Error('PROD_HTTP_FIXTURE_END_ANCHOR_CHANGED');
+  harness+=prodTests.slice(0,endAt)+fs.readFileSync(root+'/scripts/payroll-prod-promotion/otp-posting-http-postgres-tests.ts','utf8')+'\n'+prodTests.slice(endAt).replace("'HTTP_SESSION_TESTED',false","'HTTP_SESSION_TESTED',true");
  }
  harness=harness.replaceAll('__ROOT__',root).replaceAll('__BASE__',baseOut).replaceAll('__FIXED__',fixedOut).replaceAll('__PREVIOUS__',previousOut);
  fs.writeFileSync(entry,helpers+'\n'+harness,{flag:'wx',mode:0o600});
- await build({entryPoints:[entry],outfile:output,bundle:true,platform:'node',format:'esm',logLevel:'silent',nodePaths:[api+'/node_modules',root+'/node_modules'],external:['pg','drizzle-orm','drizzle-orm/*',baseOut,fixedOut,previousOut],banner:{js:`import {createRequire as createNodeRequire} from 'node:module'; const require=createNodeRequire(import.meta.url);`}});
+ await build({entryPoints:[entry],outfile:output,bundle:true,platform:'node',format:'esm',logLevel:'silent',nodePaths:[api+'/node_modules',root+'/node_modules'],external:['pg','drizzle-orm','drizzle-orm/*',baseOut,fixedOut,previousOut,...(suite==='prod-profile'?['express','bcryptjs']:[])],plugins:suite==='prod-profile'?[prodHttpFixtureBoundaries()]:[],banner:{js:`import {createRequire as createNodeRequire} from 'node:module'; const require=createNodeRequire(import.meta.url);`}});
  try {
   await import(pathToFileURL(output).href);
  } catch(error) {
