@@ -2,6 +2,10 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import * as schema from "./schema";
 import { resolveDatabaseUrl } from "./connection";
+import { payrollDedicatedConnectionConfig, type DevPayrollDirectRole } from "./payroll-dev-direct-tls";
+
+import { payrollProdSettlementConnectionConfig } from "./payroll-prod-settlement-tls";
+import { payrollProdApprovalConnectionConfig } from "./payroll-prod-approval-tls";
 
 const { Pool } = pg;
 
@@ -84,14 +88,41 @@ export type PayrollDbQueryResult = import("pg").QueryResult;
 /** Dedicated DEV Payroll connection with a restricted PostgreSQL role.
  * Never use this credential for the general BizPortal application pool.
  */
-export function createDedicatedPayrollPool(connectionString: string): InstanceType<typeof Pool> {
+export function createDedicatedPayrollPool(connectionString: string, devRole: DevPayrollDirectRole = "bizportal_payroll_dev"): InstanceType<typeof Pool> {
   return new Pool({
-    connectionString,
-    application_name: "bizportal-payroll-dev",
+    ...payrollDedicatedConnectionConfig(connectionString, process.env.APP_ENV, devRole),
+    application_name: devRole === "bizportal_payroll_settlement_dev" ? "bizportal-payroll-settlement-dev" : devRole === "bizportal_payroll_approver_dev" ? "bizportal-payroll-approver-dev" : "bizportal-payroll-dev",
     max: 2,
     idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,
     query_timeout: 15_000,
+  });
+}
+
+/** Construct a separate bounded, lazy production settlement pool. No shared
+ * BizPortal credentials or fallback. The caller must preflight the actual
+ * connected role and own cleanup before publishing a runtime binding.
+ */
+export function createProdPayrollSettlementPool(connectionString: unknown): InstanceType<typeof Pool> {
+  return new Pool({
+    ...payrollProdSettlementConnectionConfig(connectionString, process.env),
+    application_name: "bizportal-payroll-settlement-prod",
+    max: 2,
+    idleTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 8_000,
+    query_timeout: 25_000,
+  });
+}
+
+/** Separate pool for the existing scoped production approval identity. */
+export function createProdPayrollApprovalPool(connectionString: unknown): InstanceType<typeof Pool> {
+  return new Pool({
+    ...payrollProdApprovalConnectionConfig(connectionString, process.env),
+    application_name: "bizportal-payroll-approver-prod",
+    max: 2,
+    idleTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 8_000,
+    query_timeout: 25_000,
   });
 }
 

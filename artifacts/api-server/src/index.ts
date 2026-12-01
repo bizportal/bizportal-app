@@ -1,4 +1,11 @@
 import app from "./app";
+import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
+import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
+import { prepareProdPayrollSettlementRuntime } from "./routes/payroll-prod-settlement-bootstrap";
+import { prepareProdPayrollApprovalRuntime, prodPayrollApprovalConfigured } from "./routes/payroll-prod-approval-runtime";
+import { prodPayrollHttpEnabled } from "./routes/payroll-prod-otp-policy";
+import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
+import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
 import { logger } from "./lib/logger";
 import { shouldRunReconciliationSchedulers } from "./lib/reconciliation/backgroundSchedulerPolicy";
 import { runFleetAutoReminderSweep } from "./lib/fleet-wa-reminder";
@@ -41,6 +48,26 @@ async function initializeProductionSessionSigningInBackground(
         : "Production session signing recovered after retry",
     );
     startupInitializationTimer = null;
+    // Explicit opt-in only, after signed-session initialization. This is a
+    // readiness probe, not an approval or posting. Do not schedule retries.
+    if (prodPayrollHttpEnabled()) {
+      try {
+        const binding=await prepareProdPayrollSettlementRuntime();
+        logger.info({prepared:binding!==null},"PROD Payroll atomic runtime readiness");
+        if(binding && prodPayrollApprovalConfigured()){
+          try {
+            const approved=await prepareProdPayrollApprovalRuntime();
+            logger.info({prepared:approved},"PROD Payroll approval runtime readiness");
+          }catch(error){
+            const diagnostic=payrollStartupDiagnostic(error);
+            logger.warn({code:"PAYROLL_PROD_APPROVAL_BOOTSTRAP_UNAVAILABLE",...diagnostic},"PROD Payroll approval remains closed");
+          }
+        }
+      } catch(error) {
+        const diagnostic=payrollStartupDiagnostic(error);
+        logger.warn({code:"PAYROLL_PROD_SETTLEMENT_BOOTSTRAP_UNAVAILABLE",...diagnostic},"PROD Payroll runtime remains closed");
+      }
+    }
   } catch (error) {
     const exponent = Math.min(Math.max(attempt - 1, 0), 5);
     const backoffMs = Math.min(
@@ -63,6 +90,52 @@ async function initializeProductionSessionSigningInBackground(
 const server = app.listen(port, host, () => {
   logger.info({ port, host }, "Server listening");
 });
+
+// Separate approver secrets can be read ONLY for an explicitly opted-in DEV
+// canary, never for PROD or the ordinary BizPortal Payroll flow. Fail-closed:
+// routes remain unavailable until a correctly pinned credential is loaded.
+if (process.env.APP_ENV === "development" &&
+    process.env.PAYROLL_DEV_SUPER_ADMIN_ROUTE_MOUNT_ENABLED === "true" &&
+    process.env.PAYROLL_DEV_SUPER_ADMIN_APPROVAL_ENABLED === "true" &&
+    process.env.PAYROLL_APPROVAL_GCP_SECRET_NAME_DEV?.trim()) {
+  void prepareDevApprovalCredential()
+    .then(ready => logger.info({ prepared: ready }, "DEV Payroll approver credential readiness"))
+    .catch(() => logger.warn({ code: "PAYROLL_APPROVER_SECRET_UNAVAILABLE" },
+      "DEV Payroll approver remains disabled"));
+}
+
+// Optional DEV assembly reuses existing GCP custody, a release-pinned accrual
+// artifact and a dedicated settlement pool. No flags means no secret/DB work.
+// Use the same environment policy as the rest of the API: APP_ENV takes
+// precedence, with NODE_ENV fallback only when APP_ENV is not configured.
+const payrollAtomicFlagsEnabled =
+  process.env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED === "true" &&
+  process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED === "true";
+const payrollRuntimeIsDevelopment = isDevelopmentEnvironment();
+if (payrollAtomicFlagsEnabled || payrollRuntimeIsDevelopment) {
+  logger.info(
+    readPayrollAtomicStartupGate(),
+    "DEV Payroll atomic startup gate",
+  );
+}
+
+if (payrollAtomicFlagsEnabled && !payrollRuntimeIsDevelopment) {
+  logger.warn({
+    code: "PAYROLL_NATIVE_BOOTSTRAP_SKIPPED",
+    appEnvConfigured: process.env.APP_ENV !== undefined,
+    nodeEnvDevelopment: process.env.NODE_ENV?.trim().toLowerCase() === "development",
+  }, "DEV Payroll atomic runtime skipped because application environment is not development");
+}
+
+if (payrollRuntimeIsDevelopment && payrollAtomicFlagsEnabled) {
+  void prepareDevPayrollAtomicRuntime()
+    .then(prepared => logger.info({ prepared }, "DEV Payroll atomic runtime readiness"))
+    .catch(error => {
+      const diagnostic = payrollStartupDiagnostic(error);
+      logger.warn({ code: "PAYROLL_NATIVE_BOOTSTRAP_UNAVAILABLE", ...diagnostic },
+        "DEV Payroll atomic runtime remains unavailable: " + diagnostic.stage + " / " + diagnostic.reason);
+    });
+}
 
 if (!isDevelopmentEnvironment()) {
   // Do not make process liveness depend on database/Secret Manager availability.

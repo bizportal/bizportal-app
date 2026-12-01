@@ -3,6 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { compare, hash } from "bcryptjs";
 import { pool } from "@workspace/db";
 import { sendAdminLoginOtpEmail } from "../lib/smtp";
+import { prodPayrollOtpAccount, isPinnedProdPayrollAuthority, PROD_PAYROLL_OTP_METHOD } from "./payroll-prod-otp-policy";
 import {
   getProductionSession,
   getProductionUser,
@@ -100,7 +101,14 @@ async function findUserByEmail(email: string, exactId?: string): Promise<RawUser
 // This refuses ambiguous case-insensitive email matches without modifying
 // existing accounts, PROD email/password authentication, or legacy DEV login.
 async function findEmailOtpUserByEmail(email: string): Promise<RawUser | null> {
-  if (!isSignedOtpDevEnabled()) return findUserByEmail(email);
+  if (!isSignedOtpDevEnabled()) {
+    const pinned = prodPayrollOtpAccount();
+    if (pinned?.email === email) {
+      const account = await findUserByEmail(email, pinned.id);
+      return isPinnedProdPayrollAuthority(account) ? account : null;
+    }
+    return findUserByEmail(email);
+  }
 
   const pinnedEmail = process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_DEV?.trim().toLowerCase();
   const pinnedId = process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_DEV?.trim();
@@ -124,17 +132,17 @@ function isActivePrivilegedUser(user: RawUser | null): user is RawUser {
  * Vendor Invoice/AP requires super_admin and must not be unlocked via legacy
  * DEV email-only sessions or by widening production password/WhatsApp login.
  */
-function isEmailOtpRoleAllowed(role: string): boolean {
+function isEmailOtpRoleAllowed(role: string, account?: {id: string;email: string;role: string}): boolean {
   const normalized = role.trim().toLowerCase();
   return normalized === "admin"
     || normalized === "owner"
-    || (normalized === "super_admin" && isSignedOtpDevEnabled());
+    || (normalized === "super_admin" && (isSignedOtpDevEnabled() || isPinnedProdPayrollAuthority(account)));
 }
 
 function isEmailOtpEligibleUser(user: RawUser | null): user is RawUser {
   return Boolean(
     user
-    && isEmailOtpRoleAllowed(user.role)
+    && isEmailOtpRoleAllowed(user.role,user)
     && user.isActive
     && (user.status === null || user.status.trim().toLowerCase() === "active"),
   );
@@ -678,6 +686,7 @@ router.post("/auth/email-otp/verify", async (
         where id = $1
           and verified_at is null
           and attempts < 5
+          and expires_at > now()
         returning id`,
       [otp.id],
     );
@@ -687,10 +696,17 @@ router.post("/auth/email-otp/verify", async (
     }
 
     const session = createSession(user);
+    // Only the actual successful email-OTP verification can mark the pinned
+    // PROD Payroll session. Password, WA, exchange, and legacy cookies cannot.
+    const authority=prodPayrollOtpAccount();
+    if(authority && isPinnedProdPayrollAuthority(user)){
+      session.authMethod=PROD_PAYROLL_OTP_METHOD;
+      session.payrollAuthRole=authority.role;
+    }
     const localUser = await getProductionUser(session);
     if (
       !localUser
-      || !isEmailOtpRoleAllowed(localUser.role)
+      || !isEmailOtpRoleAllowed(localUser.role,localUser)
     ) {
       response.status(400).json({ error: "Email atau kode OTP tidak dapat digunakan." });
       return;

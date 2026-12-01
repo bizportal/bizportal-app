@@ -40,12 +40,23 @@ describe("separate DEV Payroll approval database identity (source-only)", () => 
       expect(devApprovalDedicatedEnabled()).toBe(true);
     }
   });
-  it("keeps approval routes unmounted from the shipped API", () => {
-    const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-    const payroll = readFileSync(new URL("./payroll.ts", import.meta.url), "utf8");
-    for (const source of [index, payroll]) {
-      expect(source).not.toContain("registerPayrollSuperAdminApprovalRoutes");
-      expect(source).not.toContain("super-admin-approve");
+  it("mounts original approval only through the signed DEV adapter", () => {
+    const index=readFileSync(new URL("./index.ts",import.meta.url),"utf8");
+    const payroll=readFileSync(new URL("./payroll.ts",import.meta.url),"utf8");
+    const mount=readFileSync(new URL("./payroll-dev-approval-mount.ts",import.meta.url),"utf8");
+    expect(index).not.toContain("registerPayrollSuperAdminApprovalRoutes");
+    expect(payroll).not.toContain("registerPayrollSuperAdminApprovalRoutes");
+    expect(payroll).toContain("registerDevPayrollApproval(router)");
+    expect(mount).toContain('next("router")');
+    expect(mount).toContain("payrollSignedSession!==true");
+  });
+  it("rejects unsafe TLS parameters and non-session pooler transport",()=>{
+    vi.stubEnv("APP_ENV","development");
+    const direct=credential("db."+ref+".supabase.co","bizportal_payroll_approver_dev");
+    for(const url of [direct+"?sslmode=disable",direct+"?sslmode=require&host=other.invalid",
+      direct+"?sslmode=require&sslmode=verify-full",direct.replace(":5432",":6543")]){
+      vi.stubEnv("PAYROLL_APPROVAL_DATABASE_URL_DEV",url);
+      expect(devApprovalDedicatedEnabled()).toBe(false);
     }
   });
   it("never enables the DEV writer in production", () => {

@@ -317,6 +317,21 @@ class ApprovalError extends Error {
   }
 }
 
+// Synthetic DEV QA mutations are NEVER payment evidence, even after a status change.
+// Read both independent DB markers before any approval or journal side effect.
+const syntheticBankMutationSql = `(
+  coalesce(source, '') = 'dev_qa_synthetic'
+  or lower(coalesce(raw_payload->>'synthetic', 'false')) = 'true'
+)`;
+function assertBankMutationIsFinanciallyReal(synthetic: boolean): void {
+  if (synthetic) {
+    throw new ApprovalError(
+      "Mutasi DEV QA hanya untuk simulasi. Persetujuan dan posting pembayaran diblokir.",
+      409, "DEV_QA_SYNTHETIC_FINANCIAL_ACTION_BLOCKED",
+    );
+  }
+}
+
 function textValue(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
@@ -1258,17 +1273,16 @@ async function loadLocalMatchCandidates(
               where pr.company_id = $1
                 and pr.month = $3
                 and pr.year = $4
-                and (
-                  lower(coalesce(pr.status, '')) in ('approved','posted','paid')
-                  or lower(coalesce(pr.posting_status, '')) = 'posted'
-                )
+                and lower(coalesce(pr.status, '')) in ('approved','posted','paid')
+                and lower(coalesce(pr.posting_status, '')) = 'posted'
+                and pr.accounting_entry_id is not null
                 and coalesce(pi.is_paid, false) = false
                 and abs(pi.net_salary::numeric - $2::numeric) < 0.01
                 and not exists (
                   select 1
                     from public.bank_reconciliation_matches brm
                    where brm.candidate_type = 'payroll_item'
-                     and brm.candidate_id = pi.id
+                     and brm.candidate_id::text = pi.id::text
                      and brm.candidate_source = 'public.payroll_items'
                      and brm.status in ('approved','posted')
                 )
@@ -1329,7 +1343,7 @@ async function loadLocalMatchCandidates(
                 select 1
                   from public.bank_reconciliation_matches brm
                  where brm.candidate_type = 'cash_advance'
-                   and brm.candidate_id = ca.id
+                   and brm.candidate_id::text = ca.id::text
                    and brm.candidate_source = 'public.cash_advances'
                    and brm.status in ('approved','posted')
               )
@@ -1405,7 +1419,7 @@ async function loadLocalMatchCandidates(
               select 1
                 from public.bank_reconciliation_matches brm
                where brm.candidate_type = 'vendor_invoice'
-                 and brm.candidate_id = vi.id
+                 and brm.candidate_id::text = vi.id::text
                  and brm.candidate_source = 'public.vendor_invoices'
                  and brm.status in ('approved', 'posted')
             )
@@ -3262,10 +3276,9 @@ async function assertApprovalCandidateExists(
         where pi.id = $1
           and pr.company_id = $2
           and coalesce(pi.is_paid, false) = false
-          and (
-            lower(coalesce(pr.status, '')) in ('approved','posted','paid')
-            or lower(coalesce(pr.posting_status, '')) = 'posted'
-          )
+          and lower(coalesce(pr.status, '')) in ('approved','posted','paid')
+          and lower(coalesce(pr.posting_status, '')) = 'posted'
+          and pr.accounting_entry_id is not null
         limit 1
         for update of pi`,
       [candidateId, companyId],
@@ -3541,7 +3554,8 @@ export async function approveCanonicalSettlementLink(
   return { ok: true, status: "approved", settlement_id: settlementId, journal_entry_id: null, idempotent: false };
 }
 
-async function approveBankMutation(
+// Internal canonical approval service; the HTTP route still owns authorization.
+export async function approveBankMutation(
   client: ApprovalClient,
   mutationId: number,
   body: ApprovalBody,
@@ -3569,10 +3583,12 @@ async function approveBankMutation(
     company_id: number | null;
     bank_account_id: string | number | null;
     journal_entry_id: number | null;
+    is_dev_qa_synthetic: boolean;
   }>(
     `select id, status, amount, direction, transaction_date::text as transaction_date, description,
             mutation_key, bank_reference, canonical_key, provider_order_id,
-            company_id, bank_account_id, journal_entry_id
+            company_id, bank_account_id, journal_entry_id,
+            ${syntheticBankMutationSql} as is_dev_qa_synthetic
        from public.bank_mutations
       where id = $1
       for update`,
@@ -3580,6 +3596,7 @@ async function approveBankMutation(
   );
   const mutation = mutationResult.rows[0];
   if (!mutation) throw new ApprovalError("Mutasi tidak ditemukan", 404, "NOT_FOUND");
+  assertBankMutationIsFinanciallyReal(mutation.is_dev_qa_synthetic);
   if (mutation.company_id == null) {
     throw new ApprovalError("Mutasi tidak memiliki company_id yang valid; approval diblokir.", 422, "COMPANY_SCOPE_REQUIRED");
   }
@@ -4119,12 +4136,15 @@ export async function postBankMutationCanonical(
   actor: ApprovalActor,
   meta: Record<string, unknown>,
 ): Promise<{ journal_entry_id: number; status: "posted"; idempotent: boolean }> {
-  const locked = await client.query<{ status: string; journal_entry_id: number | null; company_id: number | null }>(
-    `select status, journal_entry_id, company_id from public.bank_mutations where id=$1 for update`,
+  const locked = await client.query<{ status: string; journal_entry_id: number | null; company_id: number | null; is_dev_qa_synthetic: boolean }>(
+    `select status, journal_entry_id, company_id,
+            ${syntheticBankMutationSql} as is_dev_qa_synthetic
+       from public.bank_mutations where id=$1 for update`,
     [mutationId],
   );
   const mutation = locked.rows[0];
   if (!mutation) throw new ApprovalError("Mutasi tidak ditemukan.", 404, "NOT_FOUND");
+  assertBankMutationIsFinanciallyReal(mutation.is_dev_qa_synthetic);
   if (actor.companyId != null && mutation.company_id !== actor.companyId) {
     throw new ApprovalError("Mutasi berada di perusahaan yang berbeda.", 403, "COMPANY_SCOPE_FORBIDDEN");
   }
@@ -4230,6 +4250,13 @@ export async function postBankMutationCanonical(
                 paid_by=coalesce(paid_by,$2)
           where id=$1
             and coalesce(is_paid,false)=false
+            and exists (
+              select 1 from public.payroll_runs pr
+               where pr.id=public.payroll_items.run_id
+                 and lower(coalesce(pr.status,'')) in ('approved','posted','paid')
+                 and lower(coalesce(pr.posting_status,''))='posted'
+                 and pr.accounting_entry_id is not null
+            )
           returning id,net_salary::text`,
         [selected.candidate_id, actor.email],
       );
@@ -4282,6 +4309,7 @@ export async function postBankMutationCanonical(
             set status=case when upper(coalesce(status,''))='DRAFT' then 'active' else status end,
                 lifecycle_status='disbursed',
                 disbursed_at=coalesce(disbursed_at,now()),
+                disbursed_by=coalesce(nullif(btrim(disbursed_by::text),''),$5),
                 receivable_account_id=coalesce(receivable_account_id,$3),
                 accounting_entry_id=coalesce(accounting_entry_id,$2),
                 entry_id=coalesce(entry_id,$2),
@@ -4291,8 +4319,41 @@ export async function postBankMutationCanonical(
             and company_id=$4
             and upper(coalesce(advance_type,''))='EMPLOYEE'
             and lower(coalesce(status,'')) not in ('repaid','void','voided','cancelled','canceled')
+            -- A kasbon finalization is a single transition of its own approved source.
+            -- The guarded UPDATE rechecks the row after any concurrent lock wait.
+            and (
+              lower(coalesce(type,'')) <> 'kasbon'
+              or (
+                lower(coalesce(lifecycle_status,''))='approved'
+                and lower(coalesce(status,'')) not in ('rejected','settled','closed')
+                and approved_at is not null
+                and nullif(btrim(approved_by::text),'') is not null
+                and nullif(btrim($5::text),'') is not null
+                and disbursed_at is null
+                and nullif(btrim(disbursed_by::text),'') is null
+                and posting_status='PENDING'
+                and voided_at is null
+                and accounting_entry_id is null and entry_id is null and journal_id is null
+                and amount > 0
+                and exists (
+                  select 1 from public.bank_mutations bm
+                   where bm.id=$6 and bm.company_id=$4
+                     and upper(coalesce(bm.direction,''))='OUT'
+                     and bm.amount=cash_advances.amount
+                )
+                and (select count(*) from public.accounting_entry_lines l where l.entry_id=$2)=2
+                and exists (
+                  select 1 from public.accounting_entry_lines l where l.entry_id=$2
+                    and l.account_id=$3 and l.debit=cash_advances.amount and l.credit=0
+                )
+                and exists (
+                  select 1 from public.accounting_entry_lines l where l.entry_id=$2
+                    and l.account_id<>$3 and l.credit=cash_advances.amount and l.debit=0
+                )
+              )
+            )
           returning id`,
-        [selected.candidate_id, entryId, kasbonCoaId, mutation.company_id],
+        [selected.candidate_id, entryId, kasbonCoaId, mutation.company_id, actor.email, mutationId],
       );
       if (!advanceUpdate.rows[0]) {
         throw new ApprovalError(
@@ -4412,8 +4473,10 @@ router.post("/bank-reconciliation/:mutationId/post", async (req, res): Promise<v
     const mutationResult = await client.query<{
       status: string;
       journal_entry_id: number | null;
+      is_dev_qa_synthetic: boolean;
     }>(
-      `select status,journal_entry_id
+      `select status,journal_entry_id,
+              ${syntheticBankMutationSql} as is_dev_qa_synthetic
          from public.bank_mutations
         where id=$1
         for update`,
@@ -4421,6 +4484,7 @@ router.post("/bank-reconciliation/:mutationId/post", async (req, res): Promise<v
     );
     const mutation = mutationResult.rows[0];
     if (!mutation) throw new ApprovalError("Mutasi tidak ditemukan.", 404, "NOT_FOUND");
+    assertBankMutationIsFinanciallyReal(mutation.is_dev_qa_synthetic);
 
     if (mutation.status === "posted" && mutation.journal_entry_id != null) {
       await client.query("commit");

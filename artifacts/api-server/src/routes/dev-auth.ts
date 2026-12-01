@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { Router, type Request, type Response } from "express";
+import { isProdPayrollOtpSession, isPinnedProdPayrollAuthority, PROD_PAYROLL_OTP_METHOD, type ProdPayrollAuthorityRole } from "./payroll-prod-otp-policy";
 import {
   getRuntimeDatabaseUrl,
   pool,
@@ -24,6 +25,9 @@ export interface ProductionSession {
   email: string;
   issuedAt: number;
   expiresAt: number;
+  // Added only by the verified, consumed pinned local email OTP route.
+  authMethod?: typeof PROD_PAYROLL_OTP_METHOD;
+  payrollAuthRole?: ProdPayrollAuthorityRole;
 }
 
 const DEV_SESSION_COOKIE = "bizportal_dev_session";
@@ -77,6 +81,11 @@ export function isSignedOtpDevRequired(): boolean {
 /** Signed OTP is usable only when the policy is on and an explicit secret is ready. */
 export function isSignedOtpDevEnabled(): boolean {
   return isSignedOtpDevRequired() && getExplicitSessionSecret() !== null;
+}
+
+/** Boolean-only production signing readiness; never derives or returns a key. */
+export function isProductionSessionSigningReady(): boolean {
+  return process.env.APP_ENV === "production" && getSessionSecret() !== null;
 }
 
 export async function initializeProductionSessionSigning(): Promise<void> {
@@ -454,10 +463,13 @@ export function getFinanceCompanyScope(request: Request, session: ProductionSess
 
 export async function getProductionUser(session: ProductionSession): Promise<DevAuthUser | null> {
   const signedOtpDev = isSignedOtpDevEnabled();
-  // Only DEV signed OTP pins the lookup to the signed account ID as well as
-  // email. Duplicate case-insensitive emails must not select a different role.
-  // Preserve the existing email-only PROD lookup unchanged.
-  const result = signedOtpDev
+  const pinnedProdOtp = session.authMethod === PROD_PAYROLL_OTP_METHOD;
+  // A marked Payroll session cannot degrade to an email-only lookup when the
+  // configured account or feature gate changes. Normal PROD sessions retain
+  // their existing lookup behavior.
+  if (pinnedProdOtp && !isProdPayrollOtpSession(session)) return null;
+  const exactIdentity = signedOtpDev || pinnedProdOtp;
+  const result = exactIdentity
     ? await pool.query<{ user_data: Record<string, unknown> }>(
       `select to_jsonb(u) user_data
        from public.users u
@@ -487,9 +499,9 @@ export async function getProductionUser(session: ProductionSession): Promise<Dev
   const email = typeof userData.email === "string" ? userData.email.trim().toLowerCase() : "";
   const role = typeof userData.role === "string" ? userData.role.trim().toLowerCase() : "";
   if (email !== session.email || !role) return null;
-  // DEV opt-in must fail closed for inactive or mismatched account IDs.
-  // Keep the existing PROD session lookup behavior unchanged.
-  if (signedOtpDev) {
+  // Signed OTP must fail closed for inactive or mismatched account IDs.
+  // The pinned production Payroll identity also requires the Super Admin role.
+  if (exactIdentity) {
     const status = typeof userData.status === "string"
       ? userData.status.trim().toLowerCase()
       : null;
@@ -501,6 +513,8 @@ export async function getProductionUser(session: ProductionSession): Promise<Dev
     if (typeof userData.id !== "string" || userData.id !== session.id) {
       return null;
     }
+    if (pinnedProdOtp && (!isProdPayrollOtpSession(session) ||
+        !isPinnedProdPayrollAuthority({id:userData.id,email,role}))) return null;
   }
 
   const rawCompanyId = userData.company_id ?? userData.companyId;
@@ -517,6 +531,15 @@ export async function getProductionUser(session: ProductionSession): Promise<Dev
       ? parsedCompanyId
       : null,
   };
+}
+
+/** Payroll writes accept only the pinned production email-OTP session.
+ * The session must originate from getProductionSession (HMAC verification).
+ */
+export async function getProductionPayrollOtpActor(session: ProductionSession | null): Promise<DevAuthUser | null> {
+  if (!session || !isProdPayrollOtpSession(session)) return null;
+  const actor = await getProductionUser(session);
+  return isProdPayrollOtpSession(session) && isPinnedProdPayrollAuthority(actor) ? actor : null;
 }
 
 function getSafeRedirect(value: unknown): string {

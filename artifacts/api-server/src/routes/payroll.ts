@@ -1,11 +1,24 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import { pool } from "@workspace/db";
-import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope } from "./payroll-db";
+import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview";
+import { createPayrollAtomicAccountingRouter, payrollAtomicAccountingReady } from "./payroll-accounting-http";
+import { createProdPayrollAtomicAccountingRouter, prodPayrollAccountingReady } from "./payroll-prod-accounting-http";
+import { createProdPayrollApprovalRouter, prodPayrollApprovalReady } from "./payroll-prod-approval-mount";
+import { isProdPayrollOtpSession, isPinnedProdPayrollAuthority, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
+import { createPayrollFinancialPeriodRouter } from "./payroll-financial-period-http";
+import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope, payrollDedicatedEnabled } from "./payroll-db";
 import { authorizePayrollCompany } from "./payroll-access";
 import { registerPayrollSetupReadinessRoutes } from "./payroll-setup-readiness";
+import { registerEffectiveSetupPreviewRoutes, canPreviewEffectiveSetup, payrollPreviewAvailability } from "./payroll-setup-effective-routes";
 import { registerPayrollProdConnectionPreflightRoutes } from "./payroll-prod-connection-preflight";
+import {registerStandalonePayrollComponents,canReviewDevPayrollComponents,canWriteDevPayrollComponents} from "./payroll-standalone-components";
+import { registerPayrollKasbonAutoRoutes } from "./payroll-kasbon-automatic-routes";
+import {registerPayrollLegacySalaryComparisonRoutes} from "./payroll-legacy-salary-comparison";
+import {registerPayrollBulkSetupRoutes} from "./payroll-bulk-setup";
+import { registerPayrollAttendanceRoutes } from "./payroll-attendance";
+import { registerDevPayrollApproval, canReviewDevPayrollApproval } from "./payroll-dev-approval-mount";
 import { readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
-import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, type DevAuthUser } from "./dev-auth";
+import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, isSignedOtpDevEnabled, type DevAuthUser } from "./dev-auth";
 
 /**
  * Standalone Payroll adapter: scoped reads and opt-in DEV-only Draft writes.
@@ -13,7 +26,7 @@ import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEn
  * DO NOT fabricate calculated or paid statuses from a reduced implementation.
  */
 const router: IRouter = Router();
-type PayrollRequest = Request & { payrollActor?: DevAuthUser; payrollCompanyId?: number };
+type PayrollRequest = Request & { payrollActor?: DevAuthUser; payrollCompanyId?: number; payrollSignedSession?: boolean; payrollProdOtpVerified?: boolean };
 async function authorize(request: PayrollRequest, response: Response, next: NextFunction): Promise<void> {
   try {
     // BizPortal uses Supabase-exchanged application sessions in both DEV and PROD.
@@ -26,7 +39,9 @@ async function authorize(request: PayrollRequest, response: Response, next: Next
     const companyId = authorizePayrollCompany(actor, request.query.companyId);
     if (companyId === null) { response.status(403).json({ message: "Akses payroll perusahaan ditolak." }); return; }
     request.payrollActor = actor;
+    request.payrollSignedSession = session !== null && session !== undefined;
     request.payrollCompanyId = companyId;
+    request.payrollProdOtpVerified = isProdPayrollOtpSession(session) && isPinnedProdPayrollAuthority(actor) && companyId===PROD_PAYROLL_COMPANY_ID;
     next();
   } catch (error) {
     request.log.error({ error }, "Payroll authorization error");
@@ -51,7 +66,7 @@ function serializeRun(row: Record<string, unknown>) {
   // A parsed marker is recorded evidence, not a new approval or payment decision.
   const receipt = readPayrollSuperAdminApprovalReceipt(row.notes, row.approved_at, status);
   return {
-    approvalType: receipt ? "super_admin" : null,
+    approvalType: receipt ? (receipt.actorRole ?? "super_admin") : null,
     approvedAt: receipt ? String(row.approved_at) : null,
     id: Number(row.id),
     companyId: Number(row.company_id),
@@ -63,9 +78,21 @@ function serializeRun(row: Record<string, unknown>) {
   };
 }
 
+// Each legacy financial writer retains its own verified-session, origin, and DEV gates.
+router.use(createPayrollAtomicAccountingRouter());
+router.use(createProdPayrollAtomicAccountingRouter());
+router.use(createProdPayrollApprovalRouter());
+router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
+registerPayrollAttendanceRoutes(router);
 // Stage-one PROD readiness: aggregate-only, default OFF; no payroll writers.
 registerPayrollSetupReadinessRoutes(router);
+registerEffectiveSetupPreviewRoutes(router);
+registerStandalonePayrollComponents(router);
+registerPayrollBulkSetupRoutes(router);
+registerPayrollKasbonAutoRoutes(router);
+registerPayrollLegacySalaryComparisonRoutes(router);
+registerDevPayrollApproval(router);
 // Port exact legacy read-only scoped PROD connection diagnostic; write paths remain disabled.
 registerPayrollProdConnectionPreflightRoutes(router);
 
@@ -100,6 +127,7 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
       `SELECT pi.id, pi.employee_id, pi.base_salary, pi.allowance, pi.gross_salary,
               pi.kasbon_deduction, pi.total_deductions, pi.net_salary,
               pi.bpjs_jht_employee, pi.bpjs_kes_employee, pi.pph21, pi.other_deductions,
+              pi.is_paid, pi.paid_at, pi.paid_by,
               e.first_name, e.last_name
          FROM public.payroll_items pi
          JOIN public.employees e ON e.id = pi.employee_id AND e.company_id = $1
@@ -118,6 +146,7 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
           bpjsJhtEmployee: row.bpjs_jht_employee, bpjsKesEmployee: row.bpjs_kes_employee,
           pph21: row.pph21, otherDeductions: row.other_deductions,
           totalDeductions: row.total_deductions, netSalary: row.net_salary,
+          isPaid: row.is_paid === true, paidAt: row.paid_at ?? null, paidBy: row.paid_by ?? null,
         },
         employee: { firstName: row.first_name, lastName: row.last_name },
       })),
@@ -128,20 +157,38 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
   }
 });
 
-// Calculate, approval, salary disbursement and journal posting are deliberately
-// absent from this adapter. Requests fail closed instead of mutating financial data.
+// Approval preview is DEV-only; approval itself is separately gated on the
+// selected run. Calculation, salary disbursement and posting remain closed.
 router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
   res.json({
     companyId: req.payrollCompanyId,
     canCreateDraft: isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_DRAFT_ENABLED === "true"
       && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
-    canGenerate: isDevelopmentEnvironment()
-      && process.env.PAYROLL_DEV_GENERATE_ENABLED === "true"
-      && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
+    // The legacy master-salary import is retired even if its old flag is set.
+    canGenerate: false,
     canEditItems: isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_ITEM_EDIT_ENABLED === "true"
       && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
+    canPreviewSetup: canPreviewEffectiveSetup(req.payrollActor?.role),
+    canReviewComponents: canReviewDevPayrollComponents(req.payrollActor?.role),
+    canEditComponents: canWriteDevPayrollComponents(req.payrollActor?.role),
+    previewSetupStatus: payrollPreviewAvailability(req.payrollActor?.role),
+    canPreview: isDevelopmentEnvironment()
+      && process.env.PAYROLL_DEV_CALC_PREVIEW_ENABLED === "true"
+      && ["owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")
+      && (req.payrollActor?.role.toLowerCase() !== "owner" || req.payrollActor.companyId === req.payrollCompanyId)
+      && payrollDedicatedEnabled(),
+    canReviewApproval: canReviewDevPayrollApproval(req) || (req.payrollProdOtpVerified===true && prodPayrollApprovalReady()),
+    canRegisterFinancialPeriod: process.env.APP_ENV === "development"
+      && process.env.PAYROLL_DEV_FINANCIAL_SETUP_ENABLED === "true"
+      && !!process.env.PAYROLL_DEV_FINANCIAL_SETUP_ALLOWED_ORIGIN?.trim()
+      && isSignedOtpDevEnabled() && req.payrollSignedSession === true
+      && req.payrollActor?.role === "super_admin" && payrollDedicatedEnabled(),
+    canPostAccounting: (isDevelopmentEnvironment()
+      && req.payrollActor?.role.toLowerCase() === "super_admin"
+      && req.payrollSignedSession === true && payrollAtomicAccountingReady())
+      || (req.payrollProdOtpVerified === true && prodPayrollAccountingReady()),
     canCalculate: false,
     canApprove: false,
     canPay: false,
@@ -211,8 +258,10 @@ router.post("/payroll/runs", async (req: PayrollRequest, res): Promise<void> => 
   }
 });
 /** DEV-only, opt-in: create missing employee items without rewriting existing amounts. */
-router.post("/payroll/runs/:id/generate-items", async (req: PayrollRequest, res): Promise<void> => {
-  if (!isDevelopmentEnvironment() || process.env.PAYROLL_DEV_GENERATE_ENABLED !== "true") {
+router.post("/payroll/runs/:id/generate-items", (req: PayrollRequest, res): void => {
+  res.setHeader("Cache-Control", "no-store");
+  // Preserve the existing closed PROD contract; restore the retired DEV path.
+  if (!isDevelopmentEnvironment()) {
     res.status(501).json({ message: "Generate payroll belum diaktifkan di lingkungan ini." });
     return;
   }
@@ -220,76 +269,13 @@ router.post("/payroll/runs/:id/generate-items", async (req: PayrollRequest, res)
     res.status(403).json({ message: "Tidak berwenang memuat karyawan ke payroll." });
     return;
   }
-  const runId = positiveId(req.params.id);
-  if (!runId) { res.status(400).json({ message: "ID payroll tidak valid." }); return; }
-  const companyId = req.payrollCompanyId!;
-  try {
-    const client = await pool.connect();
-    let activeTransaction = false;
-    try {
-      await client.query("BEGIN");
-      activeTransaction = true;
-      // Serialise item generation and edits for the same run.
-      await client.query("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [companyId, -runId]);
-      const run = await client.query(
-        "SELECT id, status FROM public.payroll_runs WHERE id = $1 AND company_id = $2 FOR UPDATE",
-        [runId, companyId],
-      );
-      if (!run.rowCount) {
-        await client.query("ROLLBACK");
-        activeTransaction = false;
-        res.status(404).json({ message: "Periode payroll tidak ditemukan di perusahaan ini." });
-        return;
-      }
-      if (run.rows[0].status !== "draft") {
-        await client.query("ROLLBACK");
-        activeTransaction = false;
-        res.status(409).json({ message: "Hanya periode berstatus Draft yang dapat memuat karyawan." });
-        return;
-      }
-      // Salary must be valid for every active employee; fail the whole operation rather than silently zeroing pay.
-      const invalid = await client.query(
-        `SELECT count(*)::integer AS invalid_count FROM public.employees
-         WHERE company_id = $1 AND status = 'active' AND deleted_at IS NULL
-           AND (salary IS NULL OR salary <= 0 OR salary::text IN ('NaN', 'Infinity', '-Infinity'))`,
-        [companyId],
-      );
-      if (Number(invalid.rows[0]?.invalid_count ?? 0) > 0) {
-        await client.query("ROLLBACK");
-        activeTransaction = false;
-        res.status(409).json({ message: "Ada karyawan aktif tanpa gaji pokok valid. Lengkapi master karyawan dahulu." });
-        return;
-      }
-      const inserted = await client.query(
-        `INSERT INTO public.payroll_items (
-             run_id, employee_id, base_salary, allowance, gross_salary, total_deductions, net_salary
-           )
-           SELECT $1, e.id, round(e.salary::numeric, 2), 0, round(e.salary::numeric, 2), 0, round(e.salary::numeric, 2)
-           FROM public.employees e
-           WHERE e.company_id = $2 AND e.status = 'active' AND e.deleted_at IS NULL
-             AND NOT EXISTS (
-               SELECT 1 FROM public.payroll_items p WHERE p.run_id = $1 AND p.employee_id = e.id
-             )
-           RETURNING id`,
-        [runId, companyId],
-      );
-      await client.query("COMMIT");
-      activeTransaction = false;
-      res.json({ added: inserted.rowCount ?? inserted.rows.length, runId, companyId });
-    } catch (error) {
-      if (activeTransaction) {
-        try { await client.query("ROLLBACK"); } catch (rollbackError) {
-          req.log.error({ rollbackError }, "Payroll item generation rollback failed");
-        }
-      }
-      throw error;
-    } finally {
-      client.release();
-    }
-  } catch (error) {
-    req.log.error({ error, runId, companyId }, "Payroll item generation failed");
-    res.status(503).json({ message: "Daftar payroll tidak dapat dibuat." });
-  }
+  // employees.salary may include meal allowance or a historical daily-rate total.
+  // Never convert it into base_salary or imply that unknown deductions are zero.
+  // No SQL, no shared pool, and no legacy flag can reopen this retired endpoint.
+  res.status(410).json({
+    code: "PAYROLL_LEGACY_GENERATE_RETIRED",
+    message: "Muat Karyawan Aktif dari master gaji lama telah dinonaktifkan. Lengkapi Gaji, Tunjangan dan Potongan, lalu periksa Pratinjau Gaji & Kasbon. Tidak ada data yang diubah.",
+  });
 });
 /**
  * DEV-only edits to non-kasbon salary fields. Recompute net in one transaction.
@@ -400,6 +386,75 @@ router.patch("/payroll/runs/:id/items/:itemId", async (req: PayrollRequest, res)
   } catch (error) {
     req.log.error({ error, companyId, runId, itemId }, "Payroll item edit failed");
     res.status(503).json({ message: "Item payroll tidak dapat diubah." });
+  }
+});
+
+/** DEV-only pure salary arithmetic preview. Not Calculate/Review/Approval.
+ * Reuses the persisted item arithmetic with integer cents. No deductions are
+ * invented; no advance, reservation, journal or salary table is modified.
+ */
+router.get("/payroll/runs/:id/calculation-preview", async (req: PayrollRequest, res): Promise<void> => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isDevelopmentEnvironment() || process.env.PAYROLL_DEV_CALC_PREVIEW_ENABLED !== "true") {
+    res.status(404).json({ message: "Pratinjau perhitungan Payroll tidak tersedia." });
+    return;
+  }
+  if (!["owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")) {
+    res.status(403).json({ message: "Pratinjau komponen gaji memerlukan Super Admin." });
+    return;
+  }
+  if (req.payrollActor?.role.toLowerCase() === "owner" &&
+      req.payrollActor.companyId !== req.payrollCompanyId) {
+    res.status(403).json({ message: "Akses pratinjau perusahaan ini ditolak." });
+    return;
+  }
+  if (!payrollDedicatedEnabled()) {
+    res.status(503).json({ message: "Koneksi Payroll baca-saja khusus belum tersedia." });
+    return;
+  }
+  const runId = positiveId(req.params.id);
+  if (!runId) { res.status(400).json({ message: "ID Payroll tidak valid." }); return; }
+  const companyId = req.payrollCompanyId!;
+  try {
+    const run = await payrollScopedQuery(companyId,
+      "SELECT id,status FROM public.payroll_runs WHERE company_id=$1 AND id=$2 LIMIT 1",
+      [companyId, runId]);
+    if (run.rowCount !== 1) {
+      res.status(404).json({ message: "Payroll tidak ditemukan di perusahaan ini." });
+      return;
+    }
+    if (!["draft", "calculated", "reviewed"].includes(String(run.rows[0].status))) {
+      res.status(409).json({ message: "Periode tidak dapat dipratinjau untuk penghitungan." });
+      return;
+    }
+    const result = await payrollScopedQuery(companyId, `
+      SELECT pi.id,pi.employee_id AS "employeeId",pi.base_salary::text AS "baseSalary",
+        pi.allowance::text AS allowance,pi.gross_salary::text AS "grossSalary",
+        pi.bpjs_jht_employee::text AS "bpjsJhtEmployee",
+        pi.bpjs_kes_employee::text AS "bpjsKesEmployee",pi.pph21::text AS pph21,
+        pi.other_deductions::text AS "otherDeductions",
+        pi.kasbon_deduction::text AS "kasbonDeduction",
+        pi.total_deductions::text AS "totalDeductions",pi.net_salary::text AS "netSalary"
+      FROM public.payroll_items pi
+      JOIN public.employees e ON e.id=pi.employee_id AND e.company_id=$1
+      WHERE pi.run_id=$2 ORDER BY pi.id LIMIT 1000`, [companyId, runId]);
+    const items: PayrollPreviewItem[] = result.rows.map(row => ({
+      id:Number(row.id),employeeId:Number(row.employeeId),
+      baseSalary:String(row.baseSalary),allowance:String(row.allowance),
+      grossSalary:String(row.grossSalary),bpjsJhtEmployee:String(row.bpjsJhtEmployee),
+      bpjsKesEmployee:String(row.bpjsKesEmployee),pph21:String(row.pph21),
+      otherDeductions:String(row.otherDeductions),kasbonDeduction:String(row.kasbonDeduction),
+      totalDeductions:String(row.totalDeductions),netSalary:String(row.netSalary),
+    }));
+    if (!items.length || items.length===1000) {
+      res.status(409).json({ message: "Roster Payroll belum lengkap atau terlalu besar." });
+      return;
+    }
+    const preview = buildPayrollPreview(items);
+    res.status(200).json({ companyId, runId, status:run.rows[0].status,
+      ...preview, readOnly:true, canCalculate:false, canApprove:false, canPostJournal:false, canPay:false });
+  } catch {
+    res.status(503).json({ message: "Pratinjau Payroll tidak tersedia. Data tidak diubah." });
   }
 });
 

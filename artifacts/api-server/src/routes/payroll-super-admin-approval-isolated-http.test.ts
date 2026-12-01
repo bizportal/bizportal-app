@@ -162,6 +162,8 @@ describe("Unmounted legacy Payroll Super Admin approval — isolated HTTP contra
     vi.stubEnv("PAYROLL_PROD_SUPER_ADMIN_APPROVAL_ENABLED","true");
     state.failReadback=true;
     const res=await post();expect(res.status).toBe(503);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect((await res.json() as {diagnostic?:unknown}).diagnostic).toBeUndefined();
     expect(state.rolledBack).toBe(1);expect(state.committed).toBe(0);
   });
   it("rejects incomplete employee coverage before any UPDATE",async()=>{

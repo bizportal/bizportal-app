@@ -11,6 +11,7 @@ import type { Response } from "express";
 import app from "../app";
 import {
   initializeProductionSessionSigning,
+  isDevelopmentEnvironment,
   setProductionSessionCookie,
 } from "./dev-auth";
 
@@ -151,6 +152,22 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+
+describe("application environment policy", () => {
+  it("uses APP_ENV when set and NODE_ENV only as a fallback", () => {
+    process.env.APP_ENV = "production";
+    process.env.NODE_ENV = "development";
+    expect(isDevelopmentEnvironment()).toBe(false);
+
+    delete process.env.APP_ENV;
+    expect(isDevelopmentEnvironment()).toBe(true);
+
+    process.env.APP_ENV = "development";
+    process.env.NODE_ENV = "production";
+    expect(isDevelopmentEnvironment()).toBe(true);
+  });
 });
 
 describe("production session signing fallback", () => {

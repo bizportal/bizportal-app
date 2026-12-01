@@ -140,6 +140,9 @@ describe("bank reconciliation candidate source integrity", () => {
     expect(source).toContain('candidate.candidateType === "payroll_item"');
     expect(source).toContain("abs(pi.net_salary::numeric - $2::numeric) < 0.01");
     expect(source).toContain("coalesce(pi.is_paid, false) = false");
+    expect(source).toContain("lower(coalesce(pr.posting_status, '')) = 'posted'");
+    expect(source).toContain("and pr.accounting_entry_id is not null");
+    expect(source.slice(source.indexOf("from public.payroll_items pi"),source.indexOf("from public.payroll_items pi")+1800)).not.toContain("or lower(coalesce(pr.posting_status, '')) = 'posted'");
     expect(source).toContain('selectedCandidateType === "payroll_item"');
     expect(source).toContain("configured?.salary_payable_account_id");
     expect(source).toContain("set is_paid=true");
@@ -155,6 +158,11 @@ describe("bank reconciliation candidate source integrity", () => {
     expect(source).toContain("code = '1-1032-CST'");
     expect(source).toContain('selectedCandidateType === "cash_advance"');
     expect(source).toContain("lifecycle_status='disbursed'");
+    expect(source).toContain("disbursed_by=coalesce(nullif(btrim(disbursed_by::text),''),$5)");
+    expect(source).toContain("[selected.candidate_id, entryId, kasbonCoaId, mutation.company_id, actor.email, mutationId]");
+    expect(source).toContain("lower(coalesce(lifecycle_status,''))='approved'");
+    expect(source).toContain("and accounting_entry_id is null and entry_id is null and journal_id is null");
+    expect(source).toContain("and bm.amount=cash_advances.amount");
     expect(source).toContain("posting_status='POSTED'");
   });
 

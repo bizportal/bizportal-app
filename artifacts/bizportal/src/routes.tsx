@@ -34,6 +34,7 @@ const JournalEntryDetailPage = React.lazy(() => import("@/pages/finance/journal-
 const AiCenterHubPage = React.lazy(() => import("@/pages/ai-center/index"));
 const HrHubPage = React.lazy(() => import("@/pages/hr/index"));
 const PayrollWorkspacePage = React.lazy(() => import("@/pages/hr/payroll"));
+const PayrollAttendancePage = React.lazy(() => import("@/pages/hr/attendance"));
 const EcommercePage = React.lazy(() => import("@/pages/ecommerce"));
 const TradingPage = React.lazy(() => import("@/pages/trading"));
 const WelcomePage = React.lazy(() => import("@/pages/welcome"));
@@ -971,6 +972,7 @@ export function AppRoutes({ rootGuard }: { rootGuard?: React.ComponentType }) {
       <Route path="/finance/workspace" component={PR(FinanceModuleWorkspacePage)} />
       <Route path="/logistics/workspace" component={PR(LogisticsWorkspacePage)} />
       <Route path="/ai-center" component={PR(AiCenterHubPage)} />
+      <Route path="/hr/attendance" component={PR(PayrollAttendancePage)} />
       <Route path="/hr/payroll" component={PR(PayrollWorkspacePage)} />
       <Route path="/hr" component={PR(HrHubPage)} />
 
