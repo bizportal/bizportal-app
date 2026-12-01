@@ -136,7 +136,10 @@ console.log('VERIFIED_PACKAGE_LOADER_USED',true,'HTTP_SESSION_TESTED',false);
   const marker=' await reset();\n const plan=prepareReviewedPayrollAccrual(fixture());';
   const at=harness.indexOf(marker);
   if(at<0||!artifactHash)throw Error('PROD_PROFILE_FIXTURE_CONTRACT_CHANGED');
-  harness=harness.slice(0,at).replaceAll('bizportal_payroll_settlement_dev','bizportal_payroll_settlement_prod');
+  // Retain the separate original fixture role. The exact staged PROD
+  // role SQL creates a fresh NOLOGIN identity, then the disposable test
+  // activates ONLY that temporary role with a synthetic password.
+  harness=harness.slice(0,at);
   const artifactPath=path.join(stage,'native-accrual.mjs');
   fs.copyFileSync(fixedOut,artifactPath,fs.constants.COPYFILE_EXCL);
   const importAnchor="const patched=await import('__FIXED__');";

@@ -1,7 +1,32 @@
 // Appended by run.mjs to the existing disposable application fixture ONLY.
 // The dedicated role and ACLs here are synthetic, not live production policy.
- const fixtureSql=(await import('node:fs')).readFileSync('__ROOT__/scripts/payroll-atomic-rehearsal/least-privilege-fixture.sql','utf8');
- await admin.query(fixtureSql.replaceAll('bizportal_payroll_settlement_dev','bizportal_payroll_settlement_prod'));
+ const fs=await import('node:fs');
+ await admin.query(`ALTER TABLE payroll_cash_advance_allocations ENABLE ROW LEVEL SECURITY;
+ ALTER TABLE cash_advance_installment_schedules ENABLE ROW LEVEL SECURITY;`);
+ await admin.query(fs.readFileSync('__ROOT__/scripts/payroll-prod-promotion/prod-journal-guard-fixture.sql','utf8'));
+ const guardHashes=(await admin.query(`SELECT proname,md5(pg_get_functiondef(oid)) AS hash FROM pg_proc
+ WHERE pronamespace='public'::regnamespace AND proname IN ('ae_immutability_fn','fn_block_posted_entry_update','fn_block_unreviewed_correction_post') ORDER BY proname`)).rows;
+ assert.deepEqual(guardHashes,[
+  {proname:'ae_immutability_fn',hash:'7b7ff9657b8d283e4f06d1fba0779353'},
+  {proname:'fn_block_posted_entry_update',hash:'f3fcfff2c0344cd74e32da9d966de3fd'},
+  {proname:'fn_block_unreviewed_correction_post',hash:'7297355e1f552eb93fc8d9a1e69c3f90'},
+ ]);
+ ok('PROD_ROLE three exact production journal guard definitions verified');
+ const fixtureSql=fs.readFileSync('__ROOT__/scripts/payroll-prod-promotion/stage-settlement-role.sql','utf8');
+ await admin.query(fixtureSql);
+ const stagedIdentity=(await admin.query("SELECT rolcanlogin,rolinherit,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='bizportal_payroll_settlement_prod'")).rows[0];
+ assert.deepEqual(stagedIdentity,{rolcanlogin:false,rolinherit:false,rolsuper:false,rolbypassrls:false});
+ ok('PROD_ROLE stage creates fresh NOLOGIN, NOINHERIT non-superuser role');
+ assert.equal((await admin.query("SELECT count(*)::int AS n FROM pg_policy WHERE 'bizportal_payroll_settlement_prod'::regrole=ANY(polroles)")).rows[0].n,40);
+ ok('PROD_ROLE exact forty role-scoped policies installed');
+ // This SQL and password are deliberately fixture-only; the committed role
+ // candidate has NOLOGIN and contains no credentials or activation.
+ await admin.query("ALTER ROLE bizportal_payroll_settlement_prod LOGIN PASSWORD 'disposable-ci-only'");
+ await writer!.end();
+ const prodLogin=new URL(process.env.PAYROLL_PG_E2E_URL!);
+ prodLogin.username='bizportal_payroll_settlement_prod';prodLogin.password='disposable-ci-only';
+ writer=new Pool({connectionString:prodLogin.href,max:4});
+
  await admin.query(`CREATE TABLE bank_mutations(id serial PRIMARY KEY);
  CREATE TABLE bank_reconciliation_matches(id serial PRIMARY KEY);
  ALTER TABLE bank_mutations ENABLE ROW LEVEL SECURITY;
@@ -17,6 +42,41 @@
  const readiness=await preflight.verifyProdPayrollSettlementRuntime(writer!);
  assert.deepEqual(readiness,{structuralChecksPassed:true,checkedTables:19,readOnly:true,runtimePostingTested:false,policySemanticsVerified:false});
  await unchanged();ok('PROD_PROFILE exact non-superuser and 19-table read-only ACL preflight');
+ const limited=await writer!.connect();
+ try{
+  await limited.query('BEGIN');
+  const unscoped=await limited.query('SELECT id FROM payroll_runs');
+  assert.equal(unscoped.rows.length,0);
+  await limited.query("SELECT set_config('app.payroll_company_id','2',true)");
+  const scope2=await limited.query('SELECT id FROM payroll_runs WHERE id=33');
+  assert.equal(scope2.rows.length,0);
+  await limited.query('ROLLBACK');ok('PROD_ROLE unscoped and even self-selected company 2 rows denied');
+  const denied=[
+   "UPDATE payroll_runs SET approved_at=now() WHERE id=32",
+   "UPDATE payroll_runs SET notes='changed' WHERE id=32",
+   "UPDATE payroll_runs SET payment_entry_id=1 WHERE id=32",
+   "UPDATE payroll_items SET base_salary=1 WHERE id=11",
+   "UPDATE cash_advances SET amount=1 WHERE id=801",
+   "UPDATE cash_advances SET paid_amount=1 WHERE id=801",
+   "UPDATE employees SET id=id WHERE id=101",
+   "UPDATE chart_of_accounts SET id=id WHERE id=10",
+   "UPDATE financial_periods SET company_id=company_id WHERE company_id=1",
+   "INSERT INTO salary_payments DEFAULT VALUES",
+   "INSERT INTO bank_mutations DEFAULT VALUES",
+   "INSERT INTO bank_reconciliation_matches DEFAULT VALUES",
+   "DELETE FROM payroll_runs",
+   "TRUNCATE payroll_runs",
+   "CREATE TABLE unexpected_role_table(id integer)",
+  ];
+  for(const query of denied){
+   await limited.query('BEGIN');
+   await limited.query("SELECT set_config('app.payroll_company_id','1',true)");
+   try{await assert.rejects(limited.query(query),(e:any)=>e.code==='42501');}
+   finally{await limited.query('ROLLBACK');}
+   ok('PROD_ROLE denied forbidden mutation '+query.split(' ').slice(0,3).join(' '));
+  }
+ }finally{limited.release();}
+ await unchanged();
  process.env.PAYROLL_PROD_ATOMIC_POSTING_ENABLED='false';
  await assert.rejects(post(),/PROD_SETTLEMENT_CONFIG_REJECTED/);await unchanged();
  process.env.PAYROLL_PROD_ATOMIC_POSTING_ENABLED='true';ok('PROD_PROFILE partial gate closed before transaction');
@@ -35,6 +95,15 @@
  assert.equal(outsideQueries,0);ok('PROD_PROFILE exact packaged native accrual and kasbon commits once with no salary payment');
  const replay=await post();assert.equal(replay.reused,true);assert.equal(replay.entryId,result.entryId);assert.deepEqual(await state(),success);
  ok('PROD_PROFILE idempotent replay');
+ const journalConnection=await writer!.connect();
+ try{
+  await journalConnection.query('BEGIN');
+  await journalConnection.query("SELECT set_config('app.payroll_company_id','1',true)");
+  await assert.rejects(journalConnection.query("UPDATE accounting_entries SET checksum_hash='changed' WHERE id=$1",[result.entryId]),/IMMUTABILITY VIOLATION/);
+  await journalConnection.query('ROLLBACK');
+  ok('PROD_ROLE actual production trigger denies posted journal checksum mutation');
+ }finally{journalConnection.release();}
+ assert.deepEqual(await state(),success);
  await reset();await assert.rejects(post({...req,companyId:2}),/RUN_NOT_FOUND_IN_COMPANY/);await unchanged();
  ok('PROD_PROFILE cross-company denial');
  await reset();await assert.rejects(post({...req,expectedDigest:'b'.repeat(64)}),/APPROVAL_RECEIPT_MISMATCH/);await unchanged();
