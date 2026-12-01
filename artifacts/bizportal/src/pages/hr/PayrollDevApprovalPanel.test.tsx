@@ -27,7 +27,7 @@ describe("DEV single approval control",()=>{
     vi.stubGlobal("fetch",fetcher);const confirm=vi.fn(()=>false);vi.stubGlobal("confirm",confirm);
     render(<PayrollDevApprovalPanel {...props} onApproved={onApproved}/>);
     fireEvent.click(screen.getByRole("button",{name:"Periksa Sebelum Disetujui"}));
-    const note=await screen.findByRole("textbox",{name:"Catatan Persetujuan Super Admin Payroll DEV"});
+    const note=await screen.findByRole("textbox",{name:"Catatan Persetujuan Super Admin Payroll"});
     fireEvent.change(note,{target:{value:"Synthetic approval note"}});
     const button=screen.getByRole("button",{name:"Setujui Satu Kali & Kunci Draft"});
     fireEvent.click(button);expect(fetcher).toHaveBeenCalledTimes(1);
@@ -37,4 +37,30 @@ describe("DEV single approval control",()=>{
       expect.objectContaining({method:"POST",body:JSON.stringify({confirm:true,expectedDigest:"a".repeat(64),note:"Synthetic approval note"})}));
     expect(await screen.findByText("Satu persetujuan Super Admin tercatat. Belum ada pembayaran atau jurnal.")).toBeTruthy();
   });
+  it("retains the verified approval and refuses a second write when refresh fails",async()=>{
+    const onApproved=vi.fn(async()=>{throw Error("fixture refresh failure");});
+    const fetcher=vi.fn(async(_url:string,init?:RequestInit)=>({ok:true,json:async()=>init?.method==="POST"?
+      {companyId:1,runId:8,status:"reviewed",oneSuperAdminApproval:true,readyForPayment:false,accountingPosted:false,paid:false}:verified}));
+    vi.stubGlobal("fetch",fetcher);vi.stubGlobal("confirm",vi.fn(()=>true));
+    render(<PayrollDevApprovalPanel {...props} onApproved={onApproved}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Periksa Sebelum Disetujui"}));
+    const note=await screen.findByRole("textbox",{name:"Catatan Persetujuan Super Admin Payroll"});
+    fireEvent.change(note,{target:{value:"Synthetic approval note"}});
+    const approve=screen.getByRole("button",{name:"Setujui Satu Kali & Kunci Draft"});
+    fireEvent.click(approve);fireEvent.click(approve);
+    expect(await screen.findByText(/Persetujuan telah tercatat, tetapi rincian/)).toBeTruthy();
+    expect(screen.getByText("Satu persetujuan Super Admin tercatat. Belum ada pembayaran atau jurnal.")).toBeTruthy();
+    const load=screen.getByRole("button",{name:"Periksa Sebelum Disetujui"}) as HTMLButtonElement;
+    expect(load.disabled).toBe(true);fireEvent.click(load);
+    expect(fetcher).toHaveBeenCalledTimes(2);expect(onApproved).toHaveBeenCalledTimes(1);
+  });
+  it("does not permit receipt-marker injection in approval notes",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>verified})));
+    render(<PayrollDevApprovalPanel {...props}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Periksa Sebelum Disetujui"}));
+    const note=await screen.findByRole("textbox",{name:"Catatan Persetujuan Super Admin Payroll"});
+    fireEvent.change(note,{target:{value:"Invalid [PAYROLL_SUPER_ADMIN_APPROVAL_V1] note"}});
+    expect((screen.getByRole("button",{name:"Setujui Satu Kali & Kunci Draft"}) as HTMLButtonElement).disabled).toBe(true);
+  });
+
 });
