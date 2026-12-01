@@ -1,6 +1,6 @@
 import type {IRouter,Request,Response} from "express";
-import {createHash} from "node:crypto";
-import {moneyToCents,payrollMonth} from "./payroll-kasbon-automatic";
+import { applyPayrollSetupInTransaction, completeSetup, payrollSetupConfigurationDigest } from "./payroll-draft-core";
+export { payrollSetupConfigurationDigest } from "./payroll-draft-core";
 import type {PayrollDbClient} from "@workspace/db";
 import {getPayrollPool,payrollDedicatedEnabled,setPayrollCompanyScope} from "./payroll-db";
 import {isDevelopmentEnvironment} from "./dev-auth";
@@ -34,37 +34,9 @@ export function canPreviewEffectiveSetup(role?:string):boolean{
   return payrollPreviewAvailability(role)==="ready";
 }
 
-type SetupResult=Extract<Awaited<ReturnType<typeof loadEffectivePayrollSetupPreview>>,{kind:"ok"}>;
-export function payrollSetupConfigurationDigest(result:SetupResult):string{
-  const {companyId,runId,year,month,effectiveThrough,rows}=result.preview;
-  // Attendance is read-only context and must not invalidate an unchanged
-  // salary setup. Hash only the values that materialize payroll_items.
-  const payrollRows=rows.map(row=>({
-    employeeId:row.employeeId,
-    employeeName:row.employeeName,
-    baseSalary:row.baseSalary,
-    allowance:row.allowance,
-    gross:row.gross,
-    deductions:row.deductions,
-    totalDeductions:row.totalDeductions,
-    net:row.net,
-    issues:row.issues,
-  }));
-  const allocations=[...result.allocations].sort(([a],[b])=>a-b).map(([id,entries])=>
-    [id,[...entries].sort((a,b)=>a.advanceId-b.advanceId)]);
-  return createHash("sha256").update(JSON.stringify({companyId,runId,year,month,effectiveThrough,rows:payrollRows,allocations})).digest("hex");
-}
 export function canApplyEffectiveSetup(role?:string):boolean{
   return ["owner","super_admin"].includes(role?.toLowerCase()??"") &&
     dedicatedReady() && process.env.PAYROLL_DEV_SETUP_APPLY_ENABLED==="true";
-}
-function completeSetup(result:SetupResult):boolean{
-  const p=result.preview;
-  return p.employeeCount>0 && p.configuredCount===p.employeeCount &&
-    p.missingSalaryCount===0 && p.missingDeductionConfigCount===0 && p.invalidCount===0 &&
-    p.rows.every(row=>row.issues.length===0 && row.baseSalary!==null && row.allowance!==null &&
-      row.gross!==null && row.net!==null && row.totalDeductions!==null &&
-      Object.values(row.deductions).every(v=>v!==null) && row.deductions.kasbon_deduction!==null);
 }
 /** Original apply-setup materialization, ported onto the existing shared projection.
  * Full roster only. No partial writes, no overwrite of legacy Draft items.
@@ -99,63 +71,12 @@ export function registerDevEffectiveSetupApply(router:IRouter):void{
       client=await getPayrollPool().connect();
       await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");started=true;
       await setPayrollCompanyScope(client,companyId);
-      const reject=async(status:number,message:string)=>{
-        await client!.query("ROLLBACK");started=false;res.status(status).json({message});
-      };
-      await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)",[companyId,-runId]);
-      await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)",[companyId,-100000001]);
-      const run=await client.query(`SELECT status,posting_status,approved_at,accounting_entry_id,payment_entry_id
-        FROM public.payroll_runs WHERE company_id=$1 AND id=$2`,[companyId,runId]);
-      if(run.rowCount!==1){await reject(404,"Draft perusahaan tidak ditemukan.");return;}
-      const current=run.rows[0];
-      if(current.status!=="draft"||current.posting_status!=="pending"||current.approved_at!==null||
-        current.accounting_entry_id!==null||current.payment_entry_id!==null){
-        await reject(409,"Periode bukan Draft bersih.");return;
+      const applied=await applyPayrollSetupInTransaction(client,{companyId,runId,expectedDigest:input.expectedDigest});
+      if(applied.kind==="rejected"){
+        await client.query("ROLLBACK");started=false;
+        res.status(applied.status).json({message:applied.message});return;
       }
-      const result=await loadEffectivePayrollSetupPreview((sql,args)=>client!.query(sql,args),companyId,runId);
-      if(result.kind!=="ok"){await reject(409,"Periode Payroll berubah.");return;}
-      if(payrollSetupConfigurationDigest(result)!==input.expectedDigest){
-        await reject(409,"Konfigurasi berubah. Muat ulang pratinjau sebelum menerapkan.");return;
-      }
-      if(!completeSetup(result)){
-        await reject(409,"Konfigurasi gaji, potongan, atau kasbon belum lengkap dan valid.");return;
-      }
-      const existing=await client.query("SELECT id FROM public.payroll_items WHERE run_id=$1 LIMIT 1",[runId]);
-      const held=await client.query("SELECT id FROM public.payroll_kasbon_auto_reservations WHERE company_id=$1 AND run_id=$2 LIMIT 1",[companyId,runId]);
-      // Never mix verified configuration with previously generated or edited amounts.
-      if(existing.rowCount||held.rowCount){await reject(409,"Draft sudah memiliki item atau reservasi. Tidak ada data ditimpa.");return;}
-      let added=0,reserved=0;
-      const period=payrollMonth(result.preview.year,result.preview.month);
-      for(const row of result.preview.rows){
-        const allocations=result.allocations.get(row.employeeId)??[];
-        if(allocations.reduce((n,a)=>n+moneyToCents(a.amount),0n)!==moneyToCents(row.deductions.kasbon_deduction!))
-          throw Error("KASBON_ALLOCATION_TOTAL_MISMATCH");
-        const inserted=await client.query(`INSERT INTO public.payroll_items
-          (run_id,employee_id,base_salary,allowance,gross_salary,bpjs_jht_employee,bpjs_kes_employee,
-           pph21,other_deductions,kasbon_deduction,total_deductions,net_salary)
-          SELECT $1::bigint,e.id,$3::numeric,$4::numeric,$5::numeric,$6::numeric,$7::numeric,
-                 $8::numeric,$9::numeric,$10::numeric,$11::numeric,$12::numeric
-          FROM public.employees e JOIN public.payroll_runs r ON r.id=$1 AND r.company_id=$13
-          WHERE e.id=$2 AND e.company_id=$13 AND e.status='active' AND e.deleted_at IS NULL
-            AND r.status='draft' AND r.posting_status='pending' AND r.approved_at IS NULL
-            AND r.accounting_entry_id IS NULL AND r.payment_entry_id IS NULL
-            AND NOT EXISTS(SELECT 1 FROM public.payroll_items i WHERE i.run_id=$1 AND i.employee_id=e.id)
-          RETURNING id`,[runId,row.employeeId,row.baseSalary,row.allowance,row.gross,
-          row.deductions.bpjs_jht_employee,row.deductions.bpjs_kes_employee,row.deductions.pph21,
-          row.deductions.other_deductions,row.deductions.kasbon_deduction,row.totalDeductions,row.net,companyId]);
-        const itemId=Number(inserted.rows[0]?.id);
-        if(inserted.rowCount!==1||!Number.isSafeInteger(itemId)||itemId<1)throw Error("PAYROLL_ITEM_NOT_INSERTED");
-        added++;
-        for(const allocation of allocations){
-          const saved=await client.query(`INSERT INTO public.payroll_kasbon_auto_reservations
-            (company_id,employee_id,run_id,payroll_item_id,advance_id,period,amount,balance_at_preparation)
-            VALUES ($1,$2,$3,$4,$5,$6::date,$7::numeric,$8::numeric) RETURNING id`,
-            [companyId,row.employeeId,runId,itemId,allocation.advanceId,period,allocation.amount,allocation.balance]);
-          if(saved.rowCount!==1)throw Error("KASBON_RESERVATION_NOT_SAVED");
-          reserved++;
-        }
-      }
-      if(added!==result.preview.employeeCount)throw Error("PAYROLL_ROSTER_NOT_COMPLETE");
+      const {added,reserved}=applied;
       await client.query("COMMIT");started=false;
       res.json({companyId,runId,added,reserved,skipped:0,appliedToDraft:true,approved:false,posted:false,paid:false,
         settledKasbon:false,readyForPayment:false,
