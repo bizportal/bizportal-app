@@ -79,6 +79,11 @@ export function isSignedOtpDevEnabled(): boolean {
   return isSignedOtpDevRequired() && getExplicitSessionSecret() !== null;
 }
 
+/** Boolean-only production signing readiness; never derives or returns a key. */
+export function isProductionSessionSigningReady(): boolean {
+  return process.env.APP_ENV === "production" && getSessionSecret() !== null;
+}
+
 export async function initializeProductionSessionSigning(): Promise<void> {
   if (isDevelopmentEnvironment()) return;
   if (getSessionSecret()) return;
