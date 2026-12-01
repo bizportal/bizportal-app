@@ -4,6 +4,8 @@ import * as schema from "./schema";
 import { resolveDatabaseUrl } from "./connection";
 import { payrollDedicatedConnectionConfig, type DevPayrollDirectRole } from "./payroll-dev-direct-tls";
 
+import { payrollProdSettlementConnectionConfig } from "./payroll-prod-settlement-tls";
+
 const { Pool } = pg;
 
 let concretePoolPromise: Promise<InstanceType<typeof Pool>> | null = null;
@@ -93,6 +95,21 @@ export function createDedicatedPayrollPool(connectionString: string, devRole: De
     idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,
     query_timeout: 15_000,
+  });
+}
+
+/** Construct a separate bounded, lazy production settlement pool. No shared
+ * BizPortal credentials or fallback. The caller must preflight the actual
+ * connected role and own cleanup before publishing a runtime binding.
+ */
+export function createProdPayrollSettlementPool(connectionString: unknown): InstanceType<typeof Pool> {
+  return new Pool({
+    ...payrollProdSettlementConnectionConfig(connectionString, process.env),
+    application_name: "bizportal-payroll-settlement-prod",
+    max: 2,
+    idleTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 8_000,
+    query_timeout: 25_000,
   });
 }
 
