@@ -59,6 +59,7 @@ describe.skipIf(!enabled)("Payroll Draft REAL PostgreSQL HTTP isolated CI", () =
       notes text,
       status text NOT NULL DEFAULT 'draft',
       posting_status text NOT NULL DEFAULT 'pending',
+      approved_at timestamptz,
       accounting_entry_id integer,
       payment_entry_id integer
     )`);
@@ -93,11 +94,11 @@ describe.skipIf(!enabled)("Payroll Draft REAL PostgreSQL HTTP isolated CI", () =
     expect(response.status).toBe(201);
     expect((response.body.run as { companyId: number; status: string }).companyId).toBe(companyOne);
     expect((response.body.run as { status: string }).status).toBe("draft");
-    const result = await pool.query("SELECT company_id, month, year, status, posting_status, accounting_entry_id, payment_entry_id FROM public.payroll_runs WHERE company_id=$1", [companyOne]);
+    const result = await pool.query("SELECT company_id, month, year, status, posting_status, approved_at, accounting_entry_id, payment_entry_id FROM public.payroll_runs WHERE company_id=$1", [companyOne]);
     expect(result.rowCount).toBe(1);
     expect(result.rows[0]).toMatchObject({
       company_id: companyOne, month: 12, year: 2099, status: "draft",
-      posting_status: "pending", accounting_entry_id: null, payment_entry_id: null,
+      posting_status: "pending", approved_at: null, accounting_entry_id: null, payment_entry_id: null,
     });
   });
 
@@ -154,7 +155,7 @@ describe.skipIf(!enabled)("Payroll Draft REAL PostgreSQL HTTP isolated CI", () =
     await pool.query(`CREATE POLICY ci_payroll_write ON public.payroll_runs FOR INSERT TO ${roleSql}
       WITH CHECK (company_id = NULLIF(current_setting('app.payroll_company_id', true), '')::integer
         AND status = 'draft' AND posting_status = 'pending'
-        AND accounting_entry_id IS NULL AND payment_entry_id IS NULL)`);
+        AND approved_at IS NULL AND accounting_entry_id IS NULL AND payment_entry_id IS NULL)`);
 
     const dedicatedUrl = `postgresql://${username}:${ciPassword}@127.0.0.1:65432/payroll_ci`;
     process.env.PAYROLL_DATABASE_URL_DEV = dedicatedUrl;
@@ -164,8 +165,8 @@ describe.skipIf(!enabled)("Payroll Draft REAL PostgreSQL HTTP isolated CI", () =
       const response = await post(companyOne, 9, 2099);
       expect(response.status).toBe(201);
       expect((response.body.run as { companyId: number }).companyId).toBe(companyOne);
-      const row = await pool.query("SELECT company_id, status, posting_status, payment_entry_id FROM public.payroll_runs WHERE company_id=$1 AND month=9", [companyOne]);
-      expect(row.rows[0]).toMatchObject({ company_id: companyOne, status: "draft", posting_status: "pending", payment_entry_id: null });
+      const row = await pool.query("SELECT company_id, status, posting_status, approved_at, payment_entry_id FROM public.payroll_runs WHERE company_id=$1 AND month=9", [companyOne]);
+      expect(row.rows[0]).toMatchObject({ company_id: companyOne, status: "draft", posting_status: "pending", approved_at: null, payment_entry_id: null });
 
       const { createDedicatedPayrollPool } = await import("@workspace/db");
       const unscopedPool = createDedicatedPayrollPool(dedicatedUrl);
