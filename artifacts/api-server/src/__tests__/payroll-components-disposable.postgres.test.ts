@@ -509,6 +509,90 @@ suite("DEV Payroll seven-component HTTP routes on disposable PostgreSQL",()=>{
     expect(await reservationCount()).toBe(1);
     expect((await db.query("SELECT remaining_amount::text FROM public.cash_advances WHERE id=31")).rows[0].remaining_amount).toBe("500000");
   });
+  it("rehearses full production-profile roster projection and draft materialization using the existing restricted disposable PostgreSQL fixture",async()=>{
+    // This test reuses the already-established disposable reader and policies.
+    // It does not provision production credentials, roles or ACLs, and does
+    // not replace the actual production adapter's identity/ACL preflight.
+    const {loadEffectivePayrollSetupPreview}=await import("../routes/payroll-setup-effective-read");
+    const {applyPayrollSetupInTransaction,completeSetup,payrollSetupConfigurationDigest}=await import("../routes/payroll-draft-core");
+    await seedAdvances();
+    await db.query(`INSERT INTO public.employees(id,company_id,first_name,last_name,salary,status)
+      SELECT n,1,CASE WHEN n=113 THEN 'Test' ELSE 'Synthetic' END,
+       CASE WHEN n=113 THEN 'Kasbon' ELSE 'Roster' END,NULL,'active'
+      FROM generate_series(101,113) n`);
+    await db.query(`INSERT INTO public.payroll_salary_profiles(company_id,employee_id,effective_from,base_salary,allowance)
+      VALUES (1,21,'2026-11-01',5000000,100000)`);
+    await db.query(`INSERT INTO public.payroll_deduction_settings(company_id,employee_id,effective_from,code,amount)
+      SELECT 1,21,'2026-11-01',c.code,c.amount FROM (VALUES
+       ('bpjs_jht_employee',100000),('bpjs_kes_employee',50000),('pph21',0),
+       ('other_deductions',0),('kasbon_deduction',0)) c(code,amount)`);
+    await db.query(`INSERT INTO public.payroll_kasbon_auto_plans(company_id,employee_id,advance_id,choice,installment_amount,first_period)
+      VALUES(1,21,31,'FULL',NULL,'2026-11-01')`);
+    let attendanceQueries=0;
+    const readProduction=async()=>{
+      const client=await reader.connect();
+      try{
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        await client.query("SELECT set_config('app.payroll_company_id',$1,true)",["1"]);
+        const result=await loadEffectivePayrollSetupPreview((sql,args)=>{
+          if(sql.includes("FROM public.payroll_attendance_days"))attendanceQueries++;
+          return client.query(sql,args);
+        },1,8,"production");
+        await client.query("COMMIT");
+        if(result.kind!=="ok")throw Error("FIXTURE_PRODUCTION_PREVIEW_MISSING");
+        return result;
+      }catch(error){await client.query("ROLLBACK");throw error;}
+      finally{client.release();}
+    };
+    const applyProduction=async(expectedDigest:string)=>{
+      const client=await reader.connect();
+      try{
+        await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+        await client.query("SELECT set_config('app.payroll_company_id',$1,true)",["1"]);
+        const result=await applyPayrollSetupInTransaction(client,{companyId:1,runId:8,expectedDigest,profile:"production"});
+        await client.query(result.kind==="applied"?"COMMIT":"ROLLBACK");
+        return result;
+      }catch(error){await client.query("ROLLBACK");throw error;}
+      finally{client.release();}
+    };
+    const incomplete=await readProduction();
+    expect(incomplete.preview).toMatchObject({employeeCount:14,configuredCount:1,missingSalaryCount:13,
+      attendanceContextAvailable:false,attendanceAffectsSalaryCalculation:false});
+    expect(completeSetup(incomplete)).toBe(false);
+    expect(await applyProduction(payrollSetupConfigurationDigest(incomplete))).toMatchObject({kind:"rejected",status:409});
+    expect(await counts()).toEqual({profiles:1,deductions:5,items:0,journals:0,advances:3});
+    expect(await reservationCount()).toBe(0);
+
+    await db.query(`INSERT INTO public.payroll_salary_profiles(company_id,employee_id,effective_from,base_salary,allowance)
+      SELECT 1,id,'2026-11-01',5000000,100000 FROM public.employees WHERE id BETWEEN 101 AND 113`);
+    await db.query(`INSERT INTO public.payroll_deduction_settings(company_id,employee_id,effective_from,code,amount)
+      SELECT 1,e.id,'2026-11-01',c.code,c.amount FROM public.employees e CROSS JOIN (VALUES
+       ('bpjs_jht_employee',100000),('bpjs_kes_employee',50000),('pph21',0),
+       ('other_deductions',0),('kasbon_deduction',0)) c(code,amount)
+       WHERE e.id BETWEEN 101 AND 113`);
+    const verified=await readProduction();
+    expect(verified.preview).toMatchObject({employeeCount:14,configuredCount:14,missingSalaryCount:0,
+      missingDeductionConfigCount:0,invalidCount:0,attendanceContextAvailable:false});
+    expect(verified.preview.rows.map(row=>row.employeeId)).toContain(113);
+    expect(verified.preview.rows.map(row=>row.employeeId)).not.toContain(22);
+    expect(verified.preview.rows.map(row=>row.employeeId)).not.toContain(23);
+    expect(completeSetup(verified)).toBe(true);
+    expect(await applyProduction(payrollSetupConfigurationDigest(incomplete))).toMatchObject({kind:"rejected",status:409});
+    const digest=payrollSetupConfigurationDigest(verified);
+    expect(await applyProduction(digest)).toEqual({kind:"applied",added:14,reserved:1});
+    expect(await applyProduction(digest)).toMatchObject({kind:"rejected",status:409});
+    expect(await counts()).toEqual({profiles:14,deductions:70,items:14,journals:0,advances:3});
+    expect(await reservationCount()).toBe(1);
+    const totals=(await db.query(`SELECT count(*)::int AS items, SUM(net_salary)::text AS net,
+      SUM(kasbon_deduction)::text AS kasbon, bool_or(is_paid) AS paid FROM public.payroll_items WHERE run_id=8`)).rows[0];
+    expect(totals).toEqual({items:14,net:"68800000.00",kasbon:"500000.00",paid:false});
+    expect((await db.query("SELECT status,approved_at,accounting_entry_id,payment_entry_id FROM public.payroll_runs WHERE id=8")).rows[0])
+      .toEqual({status:"draft",approved_at:null,accounting_entry_id:null,payment_entry_id:null});
+    expect((await db.query("SELECT remaining_amount::text,settled_amount::text FROM public.cash_advances WHERE id=31")).rows[0])
+      .toEqual({remaining_amount:"500000",settled_amount:"0"});
+    expect(attendanceQueries).toBe(0);
+    expect(state.shared).toBe(0);
+  });
   async function prepareSignedApproval(){
     state.signedOnly=true;
     vi.stubEnv("BIZPORTAL_SIGNED_OTP_ENABLED_DEV","true");
