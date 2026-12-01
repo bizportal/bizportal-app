@@ -89,7 +89,8 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
         run_id integer,period date,amount numeric,balance_at_preparation numeric,state text);
       CREATE TABLE public.payroll_salary_profiles(id integer PRIMARY KEY,company_id integer,employee_id integer,base_salary numeric,allowance numeric,effective_from date);
       CREATE TABLE public.payroll_deduction_settings(id integer PRIMARY KEY,company_id integer,employee_id integer,code text,amount numeric,effective_from date,notes text);
-      CREATE TABLE public.payroll_items(id integer PRIMARY KEY,run_id integer,employee_id integer,net_salary numeric,is_paid boolean);
+      CREATE TABLE public.payroll_items(id integer PRIMARY KEY,run_id integer,employee_id integer,net_salary numeric,is_paid boolean,paid_at timestamptz,paid_by text);
+      CREATE TABLE public.salary_payments(payroll_item_id integer UNIQUE,amount numeric,payment_method text,paid_at timestamptz,paid_by text,notes text);
       INSERT INTO public.company_bank_accounts VALUES(301,1,202,true,'fixture-bank');
       INSERT INTO public.accounting_settings(company_id,default_bank_account_id) VALUES(1,301);
       INSERT INTO public.accounting_journals VALUES(401,1,'BANK-QA','Bank QA','bank');
@@ -107,7 +108,7 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     await db.query(`
       TRUNCATE public.bank_mutations,public.accounting_entries,public.accounting_entry_lines,
         public.bank_reconciliation_matches,public.chart_of_accounts,public.cash_advances,public.bank_reconciliation_audit,public.journal_sequences,
-        public.vendor_invoices,public.payment_allocations,public.payment_matching_groups,public.recon_rules,        public.payroll_items,public.payroll_runs,public.payroll_attendance_days,public.employees,
+        public.vendor_invoices,public.payment_allocations,public.payment_matching_groups,public.recon_rules,public.salary_payments,        public.payroll_items,public.payroll_runs,public.payroll_attendance_days,public.employees,
         public.payroll_kasbon_auto_plans,public.payroll_kasbon_auto_reservations,
         public.payroll_salary_profiles,public.payroll_deduction_settings;
       INSERT INTO public.chart_of_accounts(id,company_id,code,is_active,is_postable,name) VALUES(101,1,'1-1032-CST',true,true,'Piutang Karyawan'),(202,1,'FIXTURE-BANK',true,true,'Bank QA');
@@ -366,6 +367,26 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     await db.query("UPDATE public.payroll_runs SET posting_status='posted',accounting_entry_id=688 WHERE id=51");
     expect(await discover(33,"Gaji Fixtureperson November 2026")).toBe("matched");
     expect((await db.query("SELECT candidate_type,candidate_id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows).toEqual([{candidate_type:"payroll_item",candidate_id:"52"}]);
+  });
+
+  it("posts one canonical payroll bank payment and blocks duplicate settlement",async()=>{
+    await seedDiscovery();
+    await db.query(`
+      INSERT INTO public.payroll_runs VALUES(51,1,11,2026,'approved','posted',688);
+      INSERT INTO public.employees(id,company_id,first_name,last_name) VALUES(21,1,'Fixtureperson','Employee');
+      INSERT INTO public.payroll_items(id,run_id,employee_id,net_salary,is_paid) VALUES(52,51,21,500000,false);
+      UPDATE public.bank_mutations SET description='Gaji Fixtureperson November 2026' WHERE id=33;
+      UPDATE public.accounting_settings SET salary_payable_account_id=101 WHERE company_id=1;
+    `);
+    expect(await discover(33,"Gaji Fixtureperson November 2026")).toBe("matched");
+    const matchId=(await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].id;
+    const approved=await approveNew(actor,matchId);
+    expect(approved).toMatchObject({ok:true,status:"approved_pending_posting"});
+    await postNew(Number(approved.journal_entry_id),matchId);
+    expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(true);
+    expect((await db.query("SELECT payroll_item_id,amount::text FROM public.salary_payments")).rows).toEqual([{payroll_item_id:52,amount:"500000"}]);
+    await postNew(Number(approved.journal_entry_id),matchId);
+    expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(1);
   });
 
   // The next stage reuses the original Payroll source loader + effective-dated
