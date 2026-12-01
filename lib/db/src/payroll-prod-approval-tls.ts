@@ -1,8 +1,8 @@
 import type { PoolConfig } from "pg";
 import { SUPABASE_CA } from "./payroll-dev-direct-tls";
 
-/** Preserve the existing production NOLOGIN capability role and separate
- * SET-only login. This constructor is for the managed approval secret only.
+/** Dedicated production approval-only identity. The existing setup/draft
+ * capability is deliberately not reused for financial approval.
  * Never use the shared application connection or accept a request-supplied URL.
  */
 export function payrollProdApprovalConnectionConfig(raw:unknown,
@@ -16,7 +16,7 @@ export function payrollProdApprovalConnectionConfig(raw:unknown,
     typeof raw!=="string" || raw.length>16384 || /[\s\u0000]/.test(raw))return reject();
  let url:URL,login:string;
  try{url=new URL(raw);login=decodeURIComponent(url.username);}catch{return reject();}
- const project="nzdweipzckfszczzqtuw", role="bizportal_payroll_prod_login";
+ const project="nzdweipzckfszczzqtuw", role="bizportal_payroll_approver_prod";
  const direct=url.hostname==="db."+project+".supabase.co" && login===role;
  const pooler=/^aws-[0-9]+-ap-southeast-2\.pooler\.supabase\.com$/.test(url.hostname) && login===role+"."+project;
  if(!["postgres:","postgresql:"].includes(url.protocol)||!(direct||pooler)||
