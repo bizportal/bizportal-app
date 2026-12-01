@@ -3,6 +3,15 @@
  const fs=await import('node:fs');
  await admin.query(`ALTER TABLE payroll_cash_advance_allocations ENABLE ROW LEVEL SECURITY;
  ALTER TABLE cash_advance_installment_schedules ENABLE ROW LEVEL SECURITY;`);
+ await admin.query(fs.readFileSync('__ROOT__/scripts/payroll-prod-promotion/prod-journal-guard-fixture.sql','utf8'));
+ const guardHashes=(await admin.query(`SELECT proname,md5(pg_get_functiondef(oid)) AS hash FROM pg_proc
+ WHERE pronamespace='public'::regnamespace AND proname IN ('ae_immutability_fn','fn_block_posted_entry_update','fn_block_unreviewed_correction_post') ORDER BY proname`)).rows;
+ assert.deepEqual(guardHashes,[
+  {proname:'ae_immutability_fn',hash:'7b7ff9657b8d283e4f06d1fba0779353'},
+  {proname:'fn_block_posted_entry_update',hash:'f3fcfff2c0344cd74e32da9d966de3fd'},
+  {proname:'fn_block_unreviewed_correction_post',hash:'7297355e1f552eb93fc8d9a1e69c3f90'},
+ ]);
+ ok('PROD_ROLE three exact production journal guard definitions verified');
  const fixtureSql=fs.readFileSync('__ROOT__/scripts/payroll-prod-promotion/stage-settlement-role.sql','utf8');
  await admin.query(fixtureSql);
  const stagedIdentity=(await admin.query("SELECT rolcanlogin,rolinherit,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='bizportal_payroll_settlement_prod'")).rows[0];
@@ -86,6 +95,15 @@
  assert.equal(outsideQueries,0);ok('PROD_PROFILE exact packaged native accrual and kasbon commits once with no salary payment');
  const replay=await post();assert.equal(replay.reused,true);assert.equal(replay.entryId,result.entryId);assert.deepEqual(await state(),success);
  ok('PROD_PROFILE idempotent replay');
+ const journalConnection=await writer!.connect();
+ try{
+  await journalConnection.query('BEGIN');
+  await journalConnection.query("SELECT set_config('app.payroll_company_id','1',true)");
+  await assert.rejects(journalConnection.query("UPDATE accounting_entries SET checksum_hash='changed' WHERE id=$1",[result.entryId]),/IMMUTABILITY VIOLATION/);
+  await journalConnection.query('ROLLBACK');
+  ok('PROD_ROLE actual production trigger denies posted journal checksum mutation');
+ }finally{journalConnection.release();}
+ assert.deepEqual(await state(),success);
  await reset();await assert.rejects(post({...req,companyId:2}),/RUN_NOT_FOUND_IN_COMPANY/);await unchanged();
  ok('PROD_PROFILE cross-company denial');
  await reset();await assert.rejects(post({...req,expectedDigest:'b'.repeat(64)}),/APPROVAL_RECEIPT_MISMATCH/);await unchanged();
