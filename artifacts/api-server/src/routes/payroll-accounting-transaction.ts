@@ -363,6 +363,7 @@ export async function postReviewedPayrollAccrualTransaction(
  */
 export async function postReviewedProdPayrollAccrualTransaction(
   pool: Pick<Pool, "connect">, writer: TransactionBoundPayrollWriter, request: PayrollAtomicRequest,
+  assertRequestGate?: () => void,
 ) {
   const config = readProdSettlementConfig(process.env);
   if (!config) fail("PROD_POSTING_DISABLED");
@@ -370,6 +371,7 @@ export async function postReviewedProdPayrollAccrualTransaction(
   const assertGate = () => {
     if (JSON.stringify(readProdSettlementConfig(process.env)) !== configKey)
       fail("PROD_CONFIGURATION_CHANGED");
+    assertRequestGate?.();
   };
   return postWithProfile(pool, writer, request, "prod", assertGate);
 }
