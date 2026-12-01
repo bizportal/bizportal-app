@@ -12,7 +12,8 @@ create table if not exists public.bank_mutations (
  import_row_id integer,import_batch_id integer,source_table text,source_module text,
  source_id integer,linked_transaction_type text,linked_transaction_id integer,
  amount numeric,bank_account_id text,approved_at timestamptz,
- posted_at timestamptz,review_code text,review_reason text,updated_at timestamptz
+ posted_at timestamptz,review_code text,review_reason text,updated_at timestamptz,
+     source text,raw_payload jsonb
 );
 create table if not exists public.bank_reconciliation_matches (
  id integer primary key,mutation_id integer,candidate_type text,
