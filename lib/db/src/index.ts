@@ -6,6 +6,7 @@ import { payrollDedicatedConnectionConfig, type DevPayrollDirectRole } from "./p
 
 import { payrollProdSettlementConnectionConfig } from "./payroll-prod-settlement-tls";
 import { payrollProdApprovalConnectionConfig } from "./payroll-prod-approval-tls";
+import { payrollProdDraftConnectionConfig } from "./payroll-prod-draft-tls";
 
 const { Pool } = pg;
 
@@ -123,6 +124,15 @@ export function createProdPayrollApprovalPool(connectionString: unknown): Instan
     idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,
     query_timeout: 25_000,
+  });
+}
+
+/** Dedicated existing PROD setup/draft login; never shared or approval-only. */
+export function createProdPayrollDraftPool(connectionString: unknown): InstanceType<typeof Pool> {
+  return new Pool({
+    ...payrollProdDraftConnectionConfig(connectionString, process.env),
+    application_name: "bizportal-payroll-draft-prod",
+    max: 2, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 8_000, query_timeout: 25_000,
   });
 }
 
