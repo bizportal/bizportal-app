@@ -52,6 +52,15 @@ function safeNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** Fail-closed: an incomplete same-day QRIS cohort must not borrow a later
+ * day's payment just to make the candidate net amount appear exact.
+ * Cross-date diagnostic fallback remains possible only with zero same-day
+ * source evidence (for genuine bank settlement date shifts).
+ */
+export function shouldUsePaidWindowFallback(hasExactSameDate: boolean, sameDatePaymentCount: number): boolean {
+  return !hasExactSameDate && sameDatePaymentCount === 0;
+}
+
 function paymentItems(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value)
     ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
@@ -595,7 +604,7 @@ async function synthesizeLiveReviewDiagnostics(
     // expected settlement day merely to manufacture an exact bank net amount.
     // The paid-window fallback is diagnostic-only and applies only when there
     // is no same-date source payment at all (for genuine date-shift scenarios).
-    if (!exactSameDate && sameDatePayments.length === 0) {
+    if (shouldUsePaidWindowFallback(exactSameDate != null, sameDatePayments.length)) {
       const paidWindowPayments = payments.filter((payment) => {
         if (payment.company_id !== mutation.company_id) return false;
         if (reservedPaymentIds.has(payment.id)) return false;
