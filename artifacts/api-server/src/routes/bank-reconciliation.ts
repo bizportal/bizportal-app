@@ -5455,7 +5455,7 @@ const mutationListColumns = `
         join public.recon_rules rule
           on rule_match.candidate_type = 'recon_rule'
          and rule_match.candidate_source = 'public.recon_rules'
-         and rule_match.candidate_id = rule.id::text
+         and rule_match.candidate_id = rule.id
          and rule.company_id = bm.company_id
          and rule.is_active = true
          and rule.candidate_requirement = 'not_required'
