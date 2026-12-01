@@ -59,28 +59,30 @@ export function PayrollDevApprovalPanel({companyId,runId,onApproved}:{
     preview.kasbonReservationVerified===true&&preview.blockedReasons.length===0&&note.trim().length>=10&&note.length<=500&&!note.includes("[PAYROLL_SUPER_ADMIN_APPROVAL_V1]");
   async function approve(){
     if(inFlight.current||accepted.current||!ready||!preview)return;
-    if(!window.confirm("Setujui Payroll satu kali sebagai Super Admin dan kunci Draft? Tidak membuat jurnal atau pembayaran."))return;
+    if(!window.confirm("Setujui Payroll satu kali sebagai Owner/Super Admin yang ditetapkan dan kunci Draft? Tidak membuat jurnal atau pembayaran."))return;
     inFlight.current=true;
     setBusy(true);setError("");setNotice("");
     try{
       const data=await request(url("super-admin-approve"),{method:"POST",body:JSON.stringify({
         confirm:true,expectedDigest:preview.digest,note:note.trim(),
-      })}) as {companyId:number;runId:number;status:string;oneSuperAdminApproval:boolean;
+      })}) as {companyId:number;runId:number;status:string;oneSuperAdminApproval:boolean;oneAuthorizedPayrollApproval?:boolean;approvedActorRole?:string;
         readyForPayment:boolean;accountingPosted:boolean;paid:boolean};
       if(!data||data.companyId!==companyId||data.runId!==runId||data.status!=="reviewed"||
-        data.oneSuperAdminApproval!==true||data.readyForPayment!==false||
+        !(data.oneSuperAdminApproval===true && (data.approvedActorRole===undefined||data.approvedActorRole==="super_admin") ||
+          data.oneSuperAdminApproval===false&&data.oneAuthorizedPayrollApproval===true&&data.approvedActorRole==="owner")||
+        data.readyForPayment!==false||
         data.accountingPosted!==false||data.paid!==false)throw Error("Bukti persetujuan tidak cocok. Periksa ulang periode.");
       // A verified receipt is durable even if the subsequent detail fetch
       // fails. Lock this panel, rather than offer a second financial write.
       accepted.current=true;
-      if(alive.current){setConfirmed(true);setPreview(null);setNotice("Satu persetujuan Super Admin tercatat. Belum ada pembayaran atau jurnal.");}
+      if(alive.current){setConfirmed(true);setPreview(null);setNotice(data.approvedActorRole==="owner"?"Satu persetujuan Owner tercatat. Belum ada pembayaran atau jurnal.":"Satu persetujuan Super Admin tercatat. Belum ada pembayaran atau jurnal.");}
       try { await onApproved(); }
       catch { if(alive.current)setError("Persetujuan telah tercatat, tetapi rincian belum berhasil dimuat ulang. Gunakan Refresh; jangan setujui ulang."); }
     }catch(e){if(alive.current){setPreview(null);setError((e instanceof Error?e.message:"Persetujuan belum terkonfirmasi.")+" Periksa status terbaru sebelum mencoba lagi.");}}
     finally{inFlight.current=false;if(alive.current)setBusy(false);}
   }
   return <section className="space-y-3 rounded-lg border p-3 text-sm" aria-label="Persetujuan Payroll Super Admin">
-    <h3 className="font-semibold">Persetujuan Payroll — Super Admin</h3>
+    <h3 className="font-semibold">Persetujuan Payroll — Owner / Super Admin</h3>
     <p className="text-xs text-muted-foreground">Satu persetujuan melalui akun OTP email yang sah. Tidak memerlukan persetujuan HRD atau Accounting tambahan; tidak melakukan pembayaran.</p>
     <Button variant="outline" disabled={busy||confirmed} onClick={()=>void load()}>Periksa Sebelum Disetujui</Button>
     {error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
