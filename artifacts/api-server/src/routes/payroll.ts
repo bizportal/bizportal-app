@@ -3,7 +3,8 @@ import { pool } from "@workspace/db";
 import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview";
 import { createPayrollAtomicAccountingRouter, payrollAtomicAccountingReady } from "./payroll-accounting-http";
 import { createProdPayrollAtomicAccountingRouter, prodPayrollAccountingReady } from "./payroll-prod-accounting-http";
-import { isProdPayrollOtpSession, isPinnedProdPayrollSuperAdmin, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
+import { createProdPayrollApprovalRouter, prodPayrollApprovalReady } from "./payroll-prod-approval-mount";
+import { isProdPayrollOtpSession, isPinnedProdPayrollAuthority, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
 import { createPayrollFinancialPeriodRouter } from "./payroll-financial-period-http";
 import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope, payrollDedicatedEnabled } from "./payroll-db";
 import { authorizePayrollCompany } from "./payroll-access";
@@ -40,7 +41,7 @@ async function authorize(request: PayrollRequest, response: Response, next: Next
     request.payrollActor = actor;
     request.payrollSignedSession = session !== null && session !== undefined;
     request.payrollCompanyId = companyId;
-    request.payrollProdOtpVerified = isProdPayrollOtpSession(session) && isPinnedProdPayrollSuperAdmin(actor) && companyId===PROD_PAYROLL_COMPANY_ID;
+    request.payrollProdOtpVerified = isProdPayrollOtpSession(session) && isPinnedProdPayrollAuthority(actor) && companyId===PROD_PAYROLL_COMPANY_ID;
     next();
   } catch (error) {
     request.log.error({ error }, "Payroll authorization error");
@@ -65,7 +66,7 @@ function serializeRun(row: Record<string, unknown>) {
   // A parsed marker is recorded evidence, not a new approval or payment decision.
   const receipt = readPayrollSuperAdminApprovalReceipt(row.notes, row.approved_at, status);
   return {
-    approvalType: receipt ? "super_admin" : null,
+    approvalType: receipt ? (receipt.actorRole ?? "super_admin") : null,
     approvedAt: receipt ? String(row.approved_at) : null,
     id: Number(row.id),
     companyId: Number(row.company_id),
@@ -80,6 +81,7 @@ function serializeRun(row: Record<string, unknown>) {
 // Each legacy financial writer retains its own verified-session, origin, and DEV gates.
 router.use(createPayrollAtomicAccountingRouter());
 router.use(createProdPayrollAtomicAccountingRouter());
+router.use(createProdPayrollApprovalRouter());
 router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
 registerPayrollAttendanceRoutes(router);
@@ -177,7 +179,7 @@ router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
       && ["owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")
       && (req.payrollActor?.role.toLowerCase() !== "owner" || req.payrollActor.companyId === req.payrollCompanyId)
       && payrollDedicatedEnabled(),
-    canReviewApproval: canReviewDevPayrollApproval(req),
+    canReviewApproval: canReviewDevPayrollApproval(req) || (req.payrollProdOtpVerified===true && prodPayrollApprovalReady()),
     canRegisterFinancialPeriod: process.env.APP_ENV === "development"
       && process.env.PAYROLL_DEV_FINANCIAL_SETUP_ENABLED === "true"
       && !!process.env.PAYROLL_DEV_FINANCIAL_SETUP_ALLOWED_ORIGIN?.trim()

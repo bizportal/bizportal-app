@@ -1,6 +1,7 @@
 import { PAYROLL_SUPER_ADMIN_APPROVAL_MARKER, payrollSuperAdminApprovalDigest, readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
 import type { IRouter, Request, Response } from "express";
 import type { PayrollDbClient } from "@workspace/db";
+import type { Pool } from "pg";
 import {
   getPayrollPool as getProdPayrollPool,
   payrollProdDedicatedRequired,
@@ -27,7 +28,7 @@ import {payrollDevReaderSafeReason} from "./payroll-dev-reader-safe-error";
  * existing payroll_runs.notes + approved_at fields. There is deliberately no
  * dependency on HR/accounting approval tables and no journal/payment write.
  */
-type ScopedRequest = Request & {
+export type ScopedRequest = Request & {
   payrollCompanyId?: number;
   payrollActor?: { id?: number | string; email?: string; role: string };
 };
@@ -110,22 +111,46 @@ async function inspect(query: Query, companyId: number, runId: number) {
   };
 }
 
-export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
+/** Optional trusted server composition for the production OTP mount.
+ * The existing DEV handler and its legacy tests keep their current adapter.
+ * The production adapter supplies a coherent read-only preview snapshot,
+ * a verified dedicated role and a request gate checked before commit.
+ */
+export type ProdApprovalAdapter = {
+  actorAllowed(req:ScopedRequest):boolean;
+  enabled(req:ScopedRequest):boolean;
+  readReady(req:ScopedRequest):boolean;
+  read<T>(req:ScopedRequest,companyId:number,fn:(query:Query)=>Promise<T>):Promise<T>;
+  pool(req:ScopedRequest):Pick<Pool,"connect">;
+  scope(client:PayrollDbClient,companyId:number):Promise<void>;
+  assertCurrent(req:ScopedRequest):void;
+};
+
+export function registerPayrollSuperAdminApprovalRoutes(router: IRouter, prod?:ProdApprovalAdapter): void {
+  const canApprove=(req:ScopedRequest)=>prod?prod.enabled(req):enabled();
+  const authorized=(req:ScopedRequest)=>prod?prod.actorAllowed(req):actorAllowed(req);
+  const canRead=(req:ScopedRequest)=>prod?prod.readReady(req):approvalReadReady();
   router.get("/payroll/runs/:id/super-admin-approval-preview",
     async(req: ScopedRequest,res:Response):Promise<void>=>{
-      if(!approvalReadReady()){
+      if(!canRead(req)){
         res.status(503).json({message:"Pratinjau persetujuan memerlukan koneksi database Payroll khusus."});return;
       }
-      if(!actorAllowed(req)){res.status(403).json({message:"Hanya Super Admin dapat menyetujui Payroll."});return;}
+      if(!authorized(req)){res.status(403).json({message:prod?"Hanya akun otorisasi Payroll yang ditetapkan dapat menyetujui.":"Hanya Super Admin dapat menyetujui Payroll."});return;}
       const runId=validId(req.params.id),companyId=req.payrollCompanyId;
       if(!runId||!companyId){res.status(400).json({message:"Periode Payroll tidak valid."});return;}
       try{
-        const run=await approvalScopedQuery(companyId,
-          "SELECT status,posting_status,accounting_entry_id,payment_entry_id,approved_at,notes FROM public.payroll_runs WHERE company_id=$1 AND id=$2",
-          [companyId,runId]);
-        if(run.rowCount!==1){res.status(404).json({message:"Periode Payroll tidak ditemukan."});return;}
-        const current=run.rows[0];
-        const data=await inspect(async(sql,args)=>approvalScopedQuery(companyId,sql,args),companyId,runId);
+        const readSnapshot=async(query:Query)=>{
+          const run=await query(
+            "SELECT status,posting_status,accounting_entry_id,payment_entry_id,approved_at,notes FROM public.payroll_runs WHERE company_id=$1 AND id=$2",
+            [companyId,runId]);
+          if(run.rowCount!==1)return null;
+          return {current:run.rows[0],data:await inspect(query,companyId,runId)};
+        };
+        const snapshot=prod?await prod.read(req,companyId,readSnapshot):
+          await readSnapshot((sql,args)=>approvalScopedQuery(companyId,sql,args));
+        if(!snapshot){res.status(404).json({message:"Periode Payroll tidak ditemukan."});return;}
+        const {current,data}=snapshot;
+        prod?.assertCurrent(req);
         const cleanDraft=current.status==="draft" && current.posting_status==="pending" &&
           current.accounting_entry_id==null && current.payment_entry_id==null &&
           current.approved_at==null && !String(current.notes??"").includes(PAYROLL_SUPER_ADMIN_APPROVAL_MARKER);
@@ -135,11 +160,14 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
         if(!data.allUnpaid)blockedReasons.push("PAID_OR_INVALID_ITEM");
         if(data.mismatchedItemIds.length)blockedReasons.push("PAYROLL_TOTALS_MISMATCH");
         if(!data.kasbonVerified)blockedReasons.push("KASBON_RESERVATIONS_INVALID");
-        if(!enabled())blockedReasons.push("SUPER_ADMIN_APPROVAL_DISABLED");
+        if(!canApprove(req))blockedReasons.push("SUPER_ADMIN_APPROVAL_DISABLED");
         const receipt=readPayrollSuperAdminApprovalReceipt(current.notes,current.approved_at,current.status);
         const approvedSnapshotMatches=current.status==="reviewed" && current.posting_status==="pending"
           && current.accounting_entry_id==null && current.payment_entry_id==null
-          && receipt?.digest===data.digest && data.canApproveData;
+          && receipt?.digest===data.digest && data.canApproveData
+          && (!prod || (receipt.actorId===String(req.payrollActor?.id??"").trim() &&
+            receipt.actorEmail===String(req.payrollActor?.email??"").trim().toLowerCase() &&
+            (receipt.actorRole??"super_admin")===req.payrollActor?.role));
         res.setHeader("Cache-Control","no-store");
         res.json({companyId,runId,status:current.status,approvedAt:current.approved_at??null,approvedSnapshotMatches,
           canApprove:blockedReasons.length===0,blockedReasons,
@@ -154,10 +182,10 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
 
   router.post("/payroll/runs/:id/super-admin-approve",
     async(req: ScopedRequest,res:Response):Promise<void>=>{
-      if(!enabled()){
+      if(!canApprove(req)){
         res.status(501).json({message:"Persetujuan Super Admin Payroll belum diaktifkan untuk lingkungan ini."});return;
       }
-      if(!actorAllowed(req)){res.status(403).json({message:"Hanya Super Admin dapat menyetujui Payroll."});return;}
+      if(!authorized(req)){res.status(403).json({message:prod?"Hanya akun otorisasi Payroll yang ditetapkan dapat menyetujui.":"Hanya Super Admin dapat menyetujui Payroll."});return;}
       const runId=validId(req.params.id),companyId=req.payrollCompanyId;
       const note=typeof req.body?.note==="string"?req.body.note.trim():"";
       const digest=req.body?.expectedDigest;
@@ -168,13 +196,15 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
       }
       const actorId=String(req.payrollActor?.id??"").trim();
       const actorEmail=String(req.payrollActor?.email??"").trim().toLowerCase();
-      let client:PayrollDbClient|undefined,started=false;
+      let client:PayrollDbClient|undefined,started=false,discard:Error|undefined;
       let approvalStage="connect";
       try{
-        client=await approvalPool().connect();
-        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");started=true;
+        prod?.assertCurrent(req);
+        client=await (prod?prod.pool(req):approvalPool()).connect();
+        await client.query(prod?"BEGIN ISOLATION LEVEL SERIALIZABLE":"BEGIN ISOLATION LEVEL READ COMMITTED");started=true;
         approvalStage="company_scope";
-        await setApprovalCompanyScope(client,companyId);
+        if(prod)await prod.scope(client,companyId);
+        else await setApprovalCompanyScope(client,companyId);
         // The legacy DEV Payroll login also supports unsigned HR review.
         // Never authorize Super Admin approval through that shared login, even
         // if the feature flag is enabled by mistake. A separately provisioned,
@@ -206,13 +236,13 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           // SELECT FOR UPDATE, even though scoped SELECT can still see it.
           // Classify a replay after acquiring the same advisory lock. Never
           // lock or mutate through a different role or an unscoped pool.
-          if(isDevelopmentEnvironment()){
+          if(prod || isDevelopmentEnvironment()){
             const visible=await client.query(
               "SELECT status,posting_status,accounting_entry_id,payment_entry_id,approved_at,notes FROM public.payroll_runs WHERE company_id=$1 AND id=$2",
               [companyId,runId],
             );
             if(visible.rowCount===1){
-              if(isCleanDraft(visible.rows[0]))throw Error("PAYROLL_DEV_APPROVAL_DRAFT_LOCK_DENIED");
+              if(isCleanDraft(visible.rows[0]))throw Error(prod?"PAYROLL_PROD_APPROVAL_DRAFT_LOCK_DENIED":"PAYROLL_DEV_APPROVAL_DRAFT_LOCK_DENIED");
               await client.query("ROLLBACK");started=false;
               res.status(409).json({message:"Payroll sudah disetujui atau bukan Draft bersih."});return;
             }
@@ -226,7 +256,10 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
           await client.query("ROLLBACK");started=false;
           res.status(409).json({message:"Data Payroll berubah, belum lengkap, atau reservasi kasbon tidak cocok."});return;
         }
-        const receipt=PAYROLL_SUPER_ADMIN_APPROVAL_MARKER+" "+JSON.stringify({actorId,actorEmail,digest,note});
+        const actorRole=req.payrollActor?.role;
+        const receipt=PAYROLL_SUPER_ADMIN_APPROVAL_MARKER+" "+JSON.stringify({actorId,actorEmail,digest,note,
+          ...(prod?{actorRole}:{}),
+        });
         approvalStage="approval_update";
         const changed=await client.query(
           `UPDATE public.payroll_runs
@@ -241,24 +274,27 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter): void {
         if(changed.rowCount!==1||!String(changed.rows[0]?.notes??"").includes(receipt)||
           changed.rows[0]?.approved_at==null)throw Error("SUPER_ADMIN_APPROVAL_READBACK_FAILED");
         approvalStage="commit";
+        prod?.assertCurrent(req);
         await client.query("COMMIT");started=false;
         res.setHeader("Cache-Control","no-store");
         res.json({companyId,runId,status:"reviewed",approvedBy:actorEmail,
           approvedAt:changed.rows[0].approved_at,digest,itemCount:snapshot.itemCount,
           gross:snapshot.gross,deductions:snapshot.deductions,net:snapshot.net,
-          oneSuperAdminApproval:true,hrReviewRequired:false,accountingReviewRequired:false,
+          oneSuperAdminApproval:!prod||actorRole==="super_admin",
+          ...(prod?{oneAuthorizedPayrollApproval:true,approvedActorRole:actorRole}:{}),
+          hrReviewRequired:false,accountingReviewRequired:false,
           readyForPayment:false,accountingPosted:false,paid:false});
       }catch(error){
-        if(started&&client)try{await client.query("ROLLBACK");}catch{}
+        if(started&&client)try{await client.query("ROLLBACK");}catch{discard=Error("PAYROLL_APPROVAL_ROLLBACK_FAILED");}
         const reason=payrollDevReaderSafeReason(error);
         req.log?.error?.({reason,stage:approvalStage,companyId,runId},"Super Admin Payroll approval rolled back");
         // Hostinger's runtime log export only includes the log message. Expose
         // fixed, sanitized diagnostic tokens to the signed DEV caller only.
         res.setHeader("Cache-Control","no-store");
         res.status(503).json({
-          message:"Persetujuan gagal; transaksi dibatalkan tanpa jurnal atau pembayaran.",
+          message:prod?"Persetujuan belum terkonfirmasi. Periksa status Payroll sebelum mencoba ulang.":"Persetujuan gagal; transaksi dibatalkan tanpa jurnal atau pembayaran.",
           ...(isDevelopmentEnvironment()?{diagnostic:{stage:approvalStage,reason}}:{}),
         });
-      }finally{client?.release();}
+      }finally{client?.release(discard);}
     });
 }

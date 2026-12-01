@@ -22,7 +22,7 @@ type PayrollRun = {
   month: number;
   year: number;
   status: string;
-  approvalType?: "super_admin" | null;
+  approvalType?: "super_admin" | "owner" | null;
   approvedAt?: string | null;
   postingStatus?: string;
   integrityError?: string | null;
@@ -235,7 +235,9 @@ export default function PayrollWorkspace() {
   const statusLabels: Record<string, string> = { draft: "Draft", reviewed: "Ditinjau", approved: "Disetujui", paid: "Dibayar", calculated: "Dihitung" };
   const displayStatus = (run: PayrollRun) => run.status !== "reviewed"
     ? statusLabels[run.status] || run.status
-    : run.approvalType === "super_admin"
+    : run.approvalType === "owner"
+      ? "Ditinjau · Receipt Owner tercatat (identitas belum diverifikasi)"
+      : run.approvalType === "super_admin"
       ? "Ditinjau · Receipt tercatat (identitas belum diverifikasi)"
       : "Ditinjau · Tanpa bukti Super Admin";
   const editableFields = [
@@ -443,7 +445,7 @@ export default function PayrollWorkspace() {
                   employeeName={selectedPayslip.employee?`${selectedPayslip.employee.firstName} ${selectedPayslip.employee.lastName}`:`ID ${selectedPayslip.item.employeeId}`}
                   period={`${String(detail.run.month).padStart(2,"0")}/${detail.run.year}`}
                   item={selectedPayslip.item} onClose={()=>setSelectedPayslip(null)}/>}
-                <p className="flex items-center gap-2 text-xs text-muted-foreground"><FileText className="h-4 w-4" />Persetujuan satu kali dilakukan oleh Super Admin melalui OTP. Jurnal akrual tidak melakukan transfer bank. Slip gaji hanya tersedia setelah pembayaran karyawan tercatat melalui rekonsiliasi bank.</p>
+                <p className="flex items-center gap-2 text-xs text-muted-foreground"><FileText className="h-4 w-4" />Persetujuan satu kali dilakukan oleh Owner/Super Admin yang ditetapkan melalui OTP. Jurnal akrual tidak melakukan transfer bank. Slip gaji hanya tersedia setelah pembayaran karyawan tercatat melalui rekonsiliasi bank.</p>
               </>}
             </CardContent>
           </Card>

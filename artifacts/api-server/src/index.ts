@@ -2,6 +2,7 @@ import app from "./app";
 import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
 import { prepareProdPayrollSettlementRuntime } from "./routes/payroll-prod-settlement-bootstrap";
+import { prepareProdPayrollApprovalRuntime, prodPayrollApprovalConfigured } from "./routes/payroll-prod-approval-runtime";
 import { prodPayrollHttpEnabled } from "./routes/payroll-prod-otp-policy";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
 import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
@@ -53,6 +54,15 @@ async function initializeProductionSessionSigningInBackground(
       try {
         const binding=await prepareProdPayrollSettlementRuntime();
         logger.info({prepared:binding!==null},"PROD Payroll atomic runtime readiness");
+        if(binding && prodPayrollApprovalConfigured()){
+          try {
+            const approved=await prepareProdPayrollApprovalRuntime();
+            logger.info({prepared:approved},"PROD Payroll approval runtime readiness");
+          }catch(error){
+            const diagnostic=payrollStartupDiagnostic(error);
+            logger.warn({code:"PAYROLL_PROD_APPROVAL_BOOTSTRAP_UNAVAILABLE",...diagnostic},"PROD Payroll approval remains closed");
+          }
+        }
       } catch(error) {
         const diagnostic=payrollStartupDiagnostic(error);
         logger.warn({code:"PAYROLL_PROD_SETTLEMENT_BOOTSTRAP_UNAVAILABLE",...diagnostic},"PROD Payroll runtime remains closed");

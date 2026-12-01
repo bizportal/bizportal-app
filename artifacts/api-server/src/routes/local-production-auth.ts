@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { compare, hash } from "bcryptjs";
 import { pool } from "@workspace/db";
 import { sendAdminLoginOtpEmail } from "../lib/smtp";
-import { prodPayrollOtpAccount, isPinnedProdPayrollSuperAdmin, PROD_PAYROLL_OTP_METHOD } from "./payroll-prod-otp-policy";
+import { prodPayrollOtpAccount, isPinnedProdPayrollAuthority, PROD_PAYROLL_OTP_METHOD } from "./payroll-prod-otp-policy";
 import {
   getProductionSession,
   getProductionUser,
@@ -105,7 +105,7 @@ async function findEmailOtpUserByEmail(email: string): Promise<RawUser | null> {
     const pinned = prodPayrollOtpAccount();
     if (pinned?.email === email) {
       const account = await findUserByEmail(email, pinned.id);
-      return isPinnedProdPayrollSuperAdmin(account) ? account : null;
+      return isPinnedProdPayrollAuthority(account) ? account : null;
     }
     return findUserByEmail(email);
   }
@@ -136,7 +136,7 @@ function isEmailOtpRoleAllowed(role: string, account?: {id: string;email: string
   const normalized = role.trim().toLowerCase();
   return normalized === "admin"
     || normalized === "owner"
-    || (normalized === "super_admin" && (isSignedOtpDevEnabled() || isPinnedProdPayrollSuperAdmin(account)));
+    || (normalized === "super_admin" && (isSignedOtpDevEnabled() || isPinnedProdPayrollAuthority(account)));
 }
 
 function isEmailOtpEligibleUser(user: RawUser | null): user is RawUser {
@@ -698,7 +698,11 @@ router.post("/auth/email-otp/verify", async (
     const session = createSession(user);
     // Only the actual successful email-OTP verification can mark the pinned
     // PROD Payroll session. Password, WA, exchange, and legacy cookies cannot.
-    if (isPinnedProdPayrollSuperAdmin(user)) session.authMethod = PROD_PAYROLL_OTP_METHOD;
+    const authority=prodPayrollOtpAccount();
+    if(authority && isPinnedProdPayrollAuthority(user)){
+      session.authMethod=PROD_PAYROLL_OTP_METHOD;
+      session.payrollAuthRole=authority.role;
+    }
     const localUser = await getProductionUser(session);
     if (
       !localUser

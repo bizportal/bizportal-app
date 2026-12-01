@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import { isProdPayrollOtpSession, isPinnedProdPayrollSuperAdmin, PROD_PAYROLL_OTP_METHOD } from "./payroll-prod-otp-policy";
+import { isProdPayrollOtpSession, isPinnedProdPayrollAuthority, PROD_PAYROLL_OTP_METHOD, type ProdPayrollAuthorityRole } from "./payroll-prod-otp-policy";
 import {
   getRuntimeDatabaseUrl,
   pool,
@@ -27,6 +27,7 @@ export interface ProductionSession {
   expiresAt: number;
   // Added only by the verified, consumed pinned local email OTP route.
   authMethod?: typeof PROD_PAYROLL_OTP_METHOD;
+  payrollAuthRole?: ProdPayrollAuthorityRole;
 }
 
 const DEV_SESSION_COOKIE = "bizportal_dev_session";
@@ -513,7 +514,7 @@ export async function getProductionUser(session: ProductionSession): Promise<Dev
       return null;
     }
     if (pinnedProdOtp && (!isProdPayrollOtpSession(session) ||
-        !isPinnedProdPayrollSuperAdmin({id:userData.id,email,role}))) return null;
+        !isPinnedProdPayrollAuthority({id:userData.id,email,role}))) return null;
   }
 
   const rawCompanyId = userData.company_id ?? userData.companyId;
@@ -538,7 +539,7 @@ export async function getProductionUser(session: ProductionSession): Promise<Dev
 export async function getProductionPayrollOtpActor(session: ProductionSession | null): Promise<DevAuthUser | null> {
   if (!session || !isProdPayrollOtpSession(session)) return null;
   const actor = await getProductionUser(session);
-  return isProdPayrollOtpSession(session) && isPinnedProdPayrollSuperAdmin(actor) ? actor : null;
+  return isProdPayrollOtpSession(session) && isPinnedProdPayrollAuthority(actor) ? actor : null;
 }
 
 function getSafeRedirect(value: unknown): string {
