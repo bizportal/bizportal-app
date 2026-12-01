@@ -109,12 +109,15 @@
   assert.equal((await requestPost(cookie)).status,409);await unchanged();
   await reset();ok('PROD_HTTP closed accounting period refused with no writes');
 
+  let failureStatus:number|null=null;
   await injectedFailure('payroll_runs','AFTER','UPDATE',async()=>{
    const response=await requestPost(cookie);
-   assert.equal(response.status,503);
+   failureStatus=response.status;
    // injectedFailure expects rejection; HTTP maps the caught DB failure to 503.
-   throw Error('EXPECTED_HTTP_FAILURE');
+   if(response.status===503)throw Error('EXPECTED_HTTP_FAILURE');
   });
+  assert.equal(failureStatus,503);
+  await unchanged();
   ok('PROD_HTTP actual transaction failure rolls back journal, ledger and kasbon');
 
   const posted=await requestPost(cookie);
