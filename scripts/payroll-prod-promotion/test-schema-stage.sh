@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Isolated rehearsal only. Does not read environment credentials or mount any host path.
 # Run with bash scripts/payroll-prod-promotion/test-schema-stage.sh.
-# Requires the existing postgres:16-alpine image; no pull and no network.
+# Accept only the cached PG16 tag or the release-pinned PG17 image; no pull and no network.
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+case "${1:-16}" in
+  16) image=postgres:16-alpine ;;
+  17) image=postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73 ;;
+  *) echo "Unsupported disposable PostgreSQL version" >&2; exit 2 ;;
+esac
 docker run --pull=never --rm -i --network none --memory=512m --pids-limit=128 \
-  --user postgres --tmpfs /tmp:rw,exec,mode=1777 --entrypoint sh postgres:16-alpine -c '
+  --user postgres --tmpfs /tmp:rw,exec,mode=1777 --entrypoint sh "$image" -c '
 set -eu
 cat > /tmp/stage.sql
 initdb -D /tmp/payrolldb -A trust --no-locale >/dev/null
