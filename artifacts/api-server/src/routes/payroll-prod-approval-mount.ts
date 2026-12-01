@@ -1,6 +1,6 @@
 import { Router,type IRouter,type Request } from "express";
 import { getProductionSession,getProductionPayrollOtpActor } from "./dev-auth";
-import { isProdPayrollOtpSession,isPinnedProdPayrollSuperAdmin,PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
+import { isProdPayrollOtpSession,isPinnedProdPayrollAuthority,PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
 import { PROD_SETTLEMENT_ORIGIN } from "./payroll-prod-settlement-config";
 import { getReadyProdPayrollApprovalRuntime,prodPayrollApprovalConfigured,setProdApprovalScope,verifyProdApprovalAcl,withProdApprovalRead } from "./payroll-prod-approval-runtime";
 import { prodPayrollAccountingReady } from "./payroll-prod-accounting-http";
@@ -32,7 +32,7 @@ export function createProdPayrollApprovalRouter():IRouter{
    const session=getProductionSession(req);
    if(!session||!isProdPayrollOtpSession(session)){res.status(401).json({code:"PAYROLL_EMAIL_OTP_REQUIRED"});return;}
    const actor=await getProductionPayrollOtpActor(session);
-   if(!actor||!isPinnedProdPayrollSuperAdmin(actor)){res.status(403).json({code:"SUPER_ADMIN_REQUIRED"});return;}
+   if(!actor||!isPinnedProdPayrollAuthority(actor)){res.status(403).json({code:"SUPER_ADMIN_REQUIRED"});return;}
    if(!validId(req.params.id)||!validId(req.query.companyId)||Object.keys(req.query).some(k=>k!=="companyId")){
     res.status(400).json({code:"PAYROLL_SCOPE_INVALID"});return;
    }
@@ -56,7 +56,7 @@ export function createProdPayrollApprovalRouter():IRouter{
    if(!binding||!prodPayrollAccountingReady()){res.status(503).json({code:"PAYROLL_RUNTIME_NOT_BOUND"});return;}
    const assertCurrent=()=>{
     if(!prodPayrollApprovalReady()||getReadyProdPayrollApprovalRuntime()!==binding||
-       !isProdPayrollOtpSession(session)||!isPinnedProdPayrollSuperAdmin(actor))
+       !isProdPayrollOtpSession(session)||!isPinnedProdPayrollAuthority(actor))
       throw Error("PAYROLL_PROD_APPROVAL_AUTHORIZATION_CHANGED");
    };
    assertCurrent();
@@ -67,6 +67,7 @@ export function createProdPayrollApprovalRouter():IRouter{
   }
  });
  registerPayrollSuperAdminApprovalRoutes(router,{
+  actorAllowed:req=>contexts.has(req)&&isPinnedProdPayrollAuthority(req.payrollActor),
   enabled:req=>contexts.has(req)&&prodPayrollApprovalReady(),
   readReady:req=>contexts.has(req)&&prodPayrollApprovalReady(),
   read:(req,companyId,fn)=>withProdApprovalRead(context(req).binding,companyId,fn),
