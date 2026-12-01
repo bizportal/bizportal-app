@@ -7,6 +7,9 @@ DO $$ BEGIN
  OR NOT EXISTS(SELECT 1 FROM public.chart_of_accounts WHERE id=10 AND code='SYNTH-10')
  THEN RAISE EXCEPTION 'PAYROLL_PROD_TRIGGER_FIXTURE_ONLY'; END IF;
 END $$;
+-- Remove only the synthetic DEV rehearsal guard, not a production trigger.
+-- PROD has no user trigger on payroll_runs in this captured catalog.
+DROP TRIGGER ci_review_guard ON public.payroll_runs;
 ALTER TABLE public.accounting_entries
  ALTER COLUMN ledger_source_id TYPE text USING ledger_source_id::text,
  ADD COLUMN source_payment_id bigint;
