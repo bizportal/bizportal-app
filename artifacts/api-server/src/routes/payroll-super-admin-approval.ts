@@ -117,6 +117,7 @@ async function inspect(query: Query, companyId: number, runId: number) {
  * a verified dedicated role and a request gate checked before commit.
  */
 export type ProdApprovalAdapter = {
+  actorAllowed(req:ScopedRequest):boolean;
   enabled(req:ScopedRequest):boolean;
   readReady(req:ScopedRequest):boolean;
   read<T>(req:ScopedRequest,companyId:number,fn:(query:Query)=>Promise<T>):Promise<T>;
@@ -127,13 +128,14 @@ export type ProdApprovalAdapter = {
 
 export function registerPayrollSuperAdminApprovalRoutes(router: IRouter, prod?:ProdApprovalAdapter): void {
   const canApprove=(req:ScopedRequest)=>prod?prod.enabled(req):enabled();
+  const authorized=(req:ScopedRequest)=>prod?prod.actorAllowed(req):actorAllowed(req);
   const canRead=(req:ScopedRequest)=>prod?prod.readReady(req):approvalReadReady();
   router.get("/payroll/runs/:id/super-admin-approval-preview",
     async(req: ScopedRequest,res:Response):Promise<void>=>{
       if(!canRead(req)){
         res.status(503).json({message:"Pratinjau persetujuan memerlukan koneksi database Payroll khusus."});return;
       }
-      if(!actorAllowed(req)){res.status(403).json({message:"Hanya Super Admin dapat menyetujui Payroll."});return;}
+      if(!authorized(req)){res.status(403).json({message:prod?"Hanya akun otorisasi Payroll yang ditetapkan dapat menyetujui.":"Hanya Super Admin dapat menyetujui Payroll."});return;}
       const runId=validId(req.params.id),companyId=req.payrollCompanyId;
       if(!runId||!companyId){res.status(400).json({message:"Periode Payroll tidak valid."});return;}
       try{
@@ -162,7 +164,10 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter, prod?:P
         const receipt=readPayrollSuperAdminApprovalReceipt(current.notes,current.approved_at,current.status);
         const approvedSnapshotMatches=current.status==="reviewed" && current.posting_status==="pending"
           && current.accounting_entry_id==null && current.payment_entry_id==null
-          && receipt?.digest===data.digest && data.canApproveData;
+          && receipt?.digest===data.digest && data.canApproveData
+          && (!prod || (receipt.actorId===String(req.payrollActor?.id??"").trim() &&
+            receipt.actorEmail===String(req.payrollActor?.email??"").trim().toLowerCase() &&
+            (receipt.actorRole??"super_admin")===req.payrollActor?.role));
         res.setHeader("Cache-Control","no-store");
         res.json({companyId,runId,status:current.status,approvedAt:current.approved_at??null,approvedSnapshotMatches,
           canApprove:blockedReasons.length===0,blockedReasons,
@@ -180,7 +185,7 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter, prod?:P
       if(!canApprove(req)){
         res.status(501).json({message:"Persetujuan Super Admin Payroll belum diaktifkan untuk lingkungan ini."});return;
       }
-      if(!actorAllowed(req)){res.status(403).json({message:"Hanya Super Admin dapat menyetujui Payroll."});return;}
+      if(!authorized(req)){res.status(403).json({message:prod?"Hanya akun otorisasi Payroll yang ditetapkan dapat menyetujui.":"Hanya Super Admin dapat menyetujui Payroll."});return;}
       const runId=validId(req.params.id),companyId=req.payrollCompanyId;
       const note=typeof req.body?.note==="string"?req.body.note.trim():"";
       const digest=req.body?.expectedDigest;
@@ -251,7 +256,10 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter, prod?:P
           await client.query("ROLLBACK");started=false;
           res.status(409).json({message:"Data Payroll berubah, belum lengkap, atau reservasi kasbon tidak cocok."});return;
         }
-        const receipt=PAYROLL_SUPER_ADMIN_APPROVAL_MARKER+" "+JSON.stringify({actorId,actorEmail,digest,note});
+        const actorRole=req.payrollActor?.role;
+        const receipt=PAYROLL_SUPER_ADMIN_APPROVAL_MARKER+" "+JSON.stringify({actorId,actorEmail,digest,note,
+          ...(prod?{actorRole}:{}),
+        });
         approvalStage="approval_update";
         const changed=await client.query(
           `UPDATE public.payroll_runs
@@ -272,7 +280,9 @@ export function registerPayrollSuperAdminApprovalRoutes(router: IRouter, prod?:P
         res.json({companyId,runId,status:"reviewed",approvedBy:actorEmail,
           approvedAt:changed.rows[0].approved_at,digest,itemCount:snapshot.itemCount,
           gross:snapshot.gross,deductions:snapshot.deductions,net:snapshot.net,
-          oneSuperAdminApproval:true,hrReviewRequired:false,accountingReviewRequired:false,
+          oneSuperAdminApproval:!prod||actorRole==="super_admin",
+          ...(prod?{oneAuthorizedPayrollApproval:true,approvedActorRole:actorRole}:{}),
+          hrReviewRequired:false,accountingReviewRequired:false,
           readyForPayment:false,accountingPosted:false,paid:false});
       }catch(error){
         if(started&&client)try{await client.query("ROLLBACK");}catch{discard=Error("PAYROLL_APPROVAL_ROLLBACK_FAILED");}
