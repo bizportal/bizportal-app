@@ -23,7 +23,9 @@ describe("Payroll DEV setup preview capability is explicit",()=>{
 
 describe("Audited financial period registration",()=>{
   it("requires server capability, matching company and pending draft or reviewed run",()=>{
-    expect(payrollPage).toContain("capabilities.companyId===companyId&&capabilities.canRegisterFinancialPeriod===true");
+    expect(payrollPage).toContain("const c=capabilities?.companyId===scope?capabilities:null");
+    expect(payrollPage).toContain("setCanRegisterFinancialPeriod(c?.canRegisterFinancialPeriod===true)");
+    expect(payrollPage).toContain("applyCapabilities(scopeCompanyId,null)");
     expect(payrollPage).toContain('canRegisterFinancialPeriod && detail.run.companyId===companyId && detail.run.postingStatus==="pending" && (draft || detail.run.status==="reviewed")');
     expect(payrollPage).toContain("setCanRegisterFinancialPeriod(false)");
   });
