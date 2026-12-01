@@ -1,6 +1,6 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { getProductionSession, getProductionPayrollOtpActor } from "./dev-auth";
-import { PROD_PAYROLL_COMPANY_ID, isProdPayrollOtpSession, isPinnedProdPayrollSuperAdmin, prodPayrollHttpEnabled } from "./payroll-prod-otp-policy";
+import { PROD_PAYROLL_COMPANY_ID, isProdPayrollOtpSession, isPinnedProdPayrollAuthority, prodPayrollHttpEnabled } from "./payroll-prod-otp-policy";
 import { readProdSettlementConfig } from "./payroll-prod-settlement-config";
 import { getReadyProdPayrollSettlementRuntime } from "./payroll-prod-settlement-bootstrap";
 import { postReviewedProdPayrollAccrualTransaction } from "./payroll-accounting-transaction";
@@ -47,7 +47,7 @@ export function createProdPayrollAtomicAccountingRouter(): IRouter {
         res.status(401).json({code:"PAYROLL_EMAIL_OTP_REQUIRED"});return;
       }
       const actor = await getProductionPayrollOtpActor(session);
-      if (!actor || !isPinnedProdPayrollSuperAdmin(actor)) {
+      if (!actor || !isPinnedProdPayrollAuthority(actor)) {
         res.status(403).json({code:"SUPER_ADMIN_REQUIRED"});return;
       }
       const runId = positiveId(req.params.id);
@@ -77,7 +77,7 @@ export function createProdPayrollAtomicAccountingRouter(): IRouter {
       // server binding before the writer starts and immediately before COMMIT.
       const assertRequestGate=()=>{
         if (!configured() || !isProdPayrollOtpSession(session) ||
-            !isPinnedProdPayrollSuperAdmin(actor) ||
+            !isPinnedProdPayrollAuthority(actor) ||
             getReadyProdPayrollSettlementRuntime()!==binding)
           throw Error("PAYROLL_ATOMIC_PROD_REQUEST_AUTHORIZATION_CHANGED");
       };
