@@ -63,10 +63,10 @@ async function start(){
  server=app.listen(0,"127.0.0.1");await once(server,"listening");
  const addr=server.address();if(!addr||typeof addr==="string")throw Error("NO_TEST_LISTENER");
  base="http://127.0.0.1:"+addr.port+"/api/payroll/runs/32";
- const cookie=(otp=true)=>{
+ const cookie=(otp=true,role?:"owner"|"super_admin")=>{
   let header="";const now=Date.now();
   const session:ProductionSession={id:"fixture-admin",email:"admin@example.test",issuedAt:now-1,expiresAt:now+60000,
-    ...(otp?{authMethod:"payroll_email_otp" as const}:{})};
+    ...(otp?{authMethod:"payroll_email_otp" as const,...(role?{payrollAuthRole:role}:{})}:{})};
   auth.setProductionSessionCookie({append:(_n:string,value:string)=>{header=value;}} as unknown as Response,session);
   return header.split(";")[0]!;
  };
@@ -85,7 +85,7 @@ beforeEach(()=>{
   PAYROLL_PROD_HTTP_ENABLED:"true",PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED:"true",
   PAYROLL_PROD_SUPER_ADMIN_APPROVAL_ENABLED:"true",PAYROLL_APPROVAL_GCP_SECRET_NAME_PROD:"bizportal-payroll-approver-prod",
   BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_PROD:"fixture-admin",BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_PROD:"admin@example.test",
-  PAYROLL_APPROVAL_DATABASE_URL_PROD:undefined,
+  PAYROLL_APPROVAL_DATABASE_URL_PROD:undefined,BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD:undefined,
  }))vi.stubEnv(k,v);
 });
 afterEach(async()=>{
@@ -149,5 +149,16 @@ describe("production approval mount, real signed cookie, simulated DB and secret
   expect(state.queries.filter(q=>q.includes("UPDATE public.payroll_runs"))).toHaveLength(0);
   state.disableBeforeCommit=true;
   expect((await post(cookie())).status).toBe(503);expect(state.status).toBe("draft");expect(state.notes).toBeNull();
+ });
+ it("accepts the exact pinned Owner without granting or claiming Super Admin",async()=>{
+  vi.stubEnv("BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD","owner");state.actorRole="owner";
+  const {runtime,cookie}=await start();await runtime.prepareProdPayrollApprovalRuntime();
+  expect((await post(cookie())).status).toBe(401);
+  expect((await post(cookie(true,"super_admin"))).status).toBe(401);
+  const response=await post(cookie(true,"owner"));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({oneAuthorizedPayrollApproval:true,oneSuperAdminApproval:false,approvedActorRole:"owner",accountingPosted:false,paid:false});
+  expect(JSON.parse(state.notes!.split("[PAYROLL_SUPER_ADMIN_APPROVAL_V1] ")[1]!)).toMatchObject({actorRole:"owner",actorId:"fixture-admin"});
+  expect((await post(cookie(true,"owner"))).status).toBe(409);
  });
 });
