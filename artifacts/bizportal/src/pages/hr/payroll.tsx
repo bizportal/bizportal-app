@@ -32,7 +32,7 @@ type PayrollItem = {
   employee: { firstName: string; lastName: string } | null;
 };
 type RunDetail = { run: PayrollRun; items: PayrollItem[]; integrityError?: string | null };
-type PayrollCapabilities = { companyId: number; canCreateDraft: boolean; canEditItems: boolean;
+type PayrollCapabilities = { companyId: number; canCreateDraft: boolean; canEditItems: boolean; draftEnvironment?:"production";
   canPreviewSetup?:boolean; canReviewComponents?:boolean; canReviewApproval?:boolean;
   canPostAccounting?:boolean; canRegisterFinancialPeriod?:boolean; previewSetupStatus?:string };
 const money = (value: number | string) => new Intl.NumberFormat("id-ID", {
@@ -92,6 +92,7 @@ export default function PayrollWorkspace() {
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "reviewed" | "approved" | "paid">("all");
   const [canCreateDraft, setCanCreateDraft] = useState(false);
+  const [draftEnvironment,setDraftEnvironment]=useState<"production"|"development">("development");
   const [canEditItems, setCanEditItems] = useState(false);
   const [canPreviewSetup, setCanPreviewSetup] = useState(false);
   const [canReviewApproval,setCanReviewApproval]=useState(false);
@@ -117,6 +118,7 @@ export default function PayrollWorkspace() {
   function applyCapabilities(scope:number,capabilities:PayrollCapabilities|null){
     const c=capabilities?.companyId===scope?capabilities:null;
     setCanCreateDraft(c?.canCreateDraft===true);
+    setDraftEnvironment(c?.draftEnvironment==="production"?"production":"development");
     setCanEditItems(c?.canEditItems===true);
     setCanPreviewSetup(c?.canPreviewSetup===true);
     setCanReviewApproval(c?.canReviewApproval===true);
@@ -153,6 +155,7 @@ export default function PayrollWorkspace() {
     ++capabilityRequest.current;
     setRuns([]);
     setCanCreateDraft(false);
+    setDraftEnvironment("development");
     setCanEditItems(false);
     setCanPreviewSetup(false);
     setCanReviewApproval(false);
@@ -293,7 +296,7 @@ export default function PayrollWorkspace() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Gaji Karyawan</h1>
-          <p className="text-sm text-muted-foreground">Payroll multi-company — riwayat dan rincian. Pembuatan draft hanya tersedia di DEV saat diizinkan server.</p>
+          <p className="text-sm text-muted-foreground">Payroll multi-company — riwayat dan rincian. Pembuatan Draft hanya tersedia ketika server mengonfirmasi sesi dan runtime siap.</p>
         </div>
         <Button variant="outline" disabled={companyId == null || loading || busy} onClick={async () => {
           if (companyId === null) return;
@@ -330,7 +333,7 @@ export default function PayrollWorkspace() {
             <label className="text-sm">Tahun
               <input aria-label="Tahun payroll" className="mt-1 block w-28 rounded-md border bg-background p-2" type="number" min="2020" max="2100" value={year} onChange={(e) => setYear(Number(e.target.value))} />
             </label>
-            <Button disabled={!canCreateDraft || busy || loading || runs.some((run) => run.month === month && run.year === year)} onClick={() => perform("create")}>{canCreateDraft ? "Buat Draft DEV" : "Buat Draft (Belum Aktif)"}</Button>
+            <Button disabled={!canCreateDraft || busy || loading || runs.some((run) => run.month === month && run.year === year)} onClick={() => perform("create")}>{canCreateDraft ? (draftEnvironment==="production"?"Buat Draft PROD":"Buat Draft DEV") : "Buat Draft (Belum Aktif)"}</Button>
           </CardContent>
         </Card>
         <Card>
@@ -391,7 +394,7 @@ export default function PayrollWorkspace() {
                     Tidak ada pemotongan kasbon atau transaksi yang dijalankan.
                   </div>
                 )}
-                {draft && canPreviewSetup && detail.run.companyId === companyId && <PayrollSetupPreview key={`${companyId}:${detail.run.id}`} companyId={companyId} runId={detail.run.id} year={detail.run.year} month={detail.run.month} onApplied={async()=>{
+                {draft && canPreviewSetup && detail.run.companyId === companyId && <PayrollSetupPreview key={`${companyId}:${detail.run.id}`} draftEnvironment={draftEnvironment} companyId={companyId} runId={detail.run.id} year={detail.run.year} month={detail.run.month} onApplied={async()=>{
                   const scope=companyId, id=detail.run.id;
                   const updated=await api<RunDetail>(`/api/payroll/runs/${id}?companyId=${scope}`);
                   if(updated.run.id!==id||updated.run.companyId!==scope)throw Error("Lingkup rincian tidak cocok.");
