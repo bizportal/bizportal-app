@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 
-const calls = vi.hoisted(() => ({ connections: 0 }));
+const calls = vi.hoisted(() => ({ connections: 0, role: null as string | null }));
 vi.mock("@workspace/db", () => ({
   pool: {
     connect: async () => { calls.connections++; throw Error("DATABASE_MUST_NOT_BE_REACHED"); },
@@ -13,7 +13,7 @@ vi.mock("@workspace/db", () => ({
 vi.mock("./dev-auth", () => ({
   getProductionSession: () => null,
   getProductionUser: async () => null,
-  getDevSession: () => null,
+  getDevSession: () => calls.role ? { id: "fixture", email: "fixture@example.invalid", role: calls.role, companyId: 1 } : null,
   isDevelopmentEnvironment: () => true,
   getFinanceCompanyScope: () => null,
   isApprovedFinanceGlobalSuperAdmin: () => false,
@@ -39,8 +39,23 @@ describe("bank reconciliation real HTTP router unauthorized mutation guard", () 
     if (!addr || typeof addr === "string") throw Error("NO_TEST_LISTENER");
     base = `http://127.0.0.1:${addr.port}`;
   });
+  afterEach(() => { calls.role = null; });
   afterAll(async () => {
     if (server) await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve()));
+  });
+  it("rejects a signed-in non-finance role before database access", async () => {
+    calls.role = "employee";
+    const response = await fetch(`${base}/api/bank-reconciliation/33/post`, { method: "POST" });
+    expect(response.status).toBe(401);
+    expect(calls.connections).toBe(0);
+  });
+  it("accepts finance role for authorization then validates mutation ID before DB access", async () => {
+    calls.role = "super_admin";
+    const response = await fetch(`${base}/api/bank-reconciliation/not-an-id/post`, { method: "POST" });
+    expect(response.status).toBe(400);
+    const body = await response.json() as { error?: string };
+    expect(body.error).toBeTruthy();
+    expect(calls.connections).toBe(0);
   });
   for (const action of ["approve", "post", "unmatch"]) {
     it(`rejects unauthenticated ${action} before any database access`, async () => {
