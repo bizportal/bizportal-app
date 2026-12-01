@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 
-// Approval-only controls ported from original PayrollProdRunControls.
-// Existing DEV SetupPreview remains the sole Draft-apply panel.
+// Shared approval-only controls. Server capabilities and signed OTP authorize
+// each environment; this panel never enables a writer by itself.
 type Preview={companyId:number;runId:number;status:string;canApprove:boolean;
   blockedReasons:string[];itemCount:number;gross:string;deductions:string;net:string;
   digest:string;fullCoverage:boolean;kasbonReservationVerified:boolean;
@@ -32,11 +32,15 @@ export function PayrollDevApprovalPanel({companyId,runId,onApproved}:{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
+  const [confirmed,setConfirmed]=useState(false);
+  const inFlight=useRef(false);
+  const accepted=useRef(false);
   const alive=useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const url=(suffix:string)=>"/api/payroll/runs/"+runId+"/"+suffix+"?companyId="+companyId;
   async function load(){
-    if(busy)return;
+    if(inFlight.current||accepted.current)return;
+    inFlight.current=true;
     setBusy(true);setError("");setNotice("");setPreview(null);
     try{
       const data=await request(url("super-admin-approval-preview")) as Preview;
@@ -49,13 +53,14 @@ export function PayrollDevApprovalPanel({companyId,runId,onApproved}:{
         throw Error("Respons pratinjau persetujuan tidak sesuai.");
       if(alive.current)setPreview(data);
     }catch(e){if(alive.current)setError(e instanceof Error?e.message:"Pratinjau gagal.");}
-    finally{if(alive.current)setBusy(false);}
+    finally{inFlight.current=false;if(alive.current)setBusy(false);}
   }
-  const ready=preview?.canApprove===true&&preview.itemCount>0&&preview.fullCoverage===true&&
-    preview.kasbonReservationVerified===true&&preview.blockedReasons.length===0&&note.trim().length>=10&&note.length<=500;
+  const ready=!confirmed&&preview?.canApprove===true&&preview.itemCount>0&&preview.fullCoverage===true&&
+    preview.kasbonReservationVerified===true&&preview.blockedReasons.length===0&&note.trim().length>=10&&note.length<=500&&!note.includes("[PAYROLL_SUPER_ADMIN_APPROVAL_V1]");
   async function approve(){
-    if(busy||!ready||!preview)return;
+    if(inFlight.current||accepted.current||!ready||!preview)return;
     if(!window.confirm("Setujui Payroll satu kali sebagai Super Admin dan kunci Draft? Tidak membuat jurnal atau pembayaran."))return;
+    inFlight.current=true;
     setBusy(true);setError("");setNotice("");
     try{
       const data=await request(url("super-admin-approve"),{method:"POST",body:JSON.stringify({
@@ -65,15 +70,19 @@ export function PayrollDevApprovalPanel({companyId,runId,onApproved}:{
       if(!data||data.companyId!==companyId||data.runId!==runId||data.status!=="reviewed"||
         data.oneSuperAdminApproval!==true||data.readyForPayment!==false||
         data.accountingPosted!==false||data.paid!==false)throw Error("Bukti persetujuan tidak cocok. Periksa ulang periode.");
-      if(alive.current){setPreview(null);setNotice("Satu persetujuan Super Admin tercatat. Belum ada pembayaran atau jurnal.");}
-      await onApproved();
-    }catch(e){if(alive.current){setPreview(null);setError(e instanceof Error?e.message:"Persetujuan gagal.");}}
-    finally{if(alive.current)setBusy(false);}
+      // A verified receipt is durable even if the subsequent detail fetch
+      // fails. Lock this panel, rather than offer a second financial write.
+      accepted.current=true;
+      if(alive.current){setConfirmed(true);setPreview(null);setNotice("Satu persetujuan Super Admin tercatat. Belum ada pembayaran atau jurnal.");}
+      try { await onApproved(); }
+      catch { if(alive.current)setError("Persetujuan telah tercatat, tetapi rincian belum berhasil dimuat ulang. Gunakan Refresh; jangan setujui ulang."); }
+    }catch(e){if(alive.current){setPreview(null);setError((e instanceof Error?e.message:"Persetujuan belum terkonfirmasi.")+" Periksa status terbaru sebelum mencoba lagi.");}}
+    finally{inFlight.current=false;if(alive.current)setBusy(false);}
   }
   return <section className="space-y-3 rounded-lg border p-3 text-sm" aria-label="Persetujuan Payroll Super Admin">
     <h3 className="font-semibold">Persetujuan Payroll — Super Admin</h3>
     <p className="text-xs text-muted-foreground">Satu persetujuan melalui akun OTP email yang sah. Tidak memerlukan persetujuan HRD atau Accounting tambahan; tidak melakukan pembayaran.</p>
-    <Button variant="outline" disabled={busy} onClick={()=>void load()}>Periksa Sebelum Disetujui</Button>
+    <Button variant="outline" disabled={busy||confirmed} onClick={()=>void load()}>Periksa Sebelum Disetujui</Button>
     {error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
     {preview&&<>
@@ -83,7 +92,7 @@ export function PayrollDevApprovalPanel({companyId,runId,onApproved}:{
         Belum dapat disetujui: {preview.blockedReasons.map(r=>reasons[r]??r.replaceAll("_"," ")).join("; ")}.
       </p>}
       <label className="block text-xs">Catatan persetujuan (10–500 karakter)
-        <textarea aria-label="Catatan Persetujuan Super Admin Payroll DEV" className="mt-1 w-full rounded border bg-background p-2" maxLength={500} rows={2}
+        <textarea aria-label="Catatan Persetujuan Super Admin Payroll" className="mt-1 w-full rounded border bg-background p-2" maxLength={500} rows={2}
           value={note} disabled={busy||!preview.canApprove} onChange={e=>setNote(e.target.value)}/>
       </label>
       <Button disabled={busy||!ready} onClick={()=>void approve()}>Setujui Satu Kali &amp; Kunci Draft</Button>

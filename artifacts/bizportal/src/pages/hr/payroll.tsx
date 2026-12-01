@@ -7,7 +7,7 @@ import {PayrollLegacySalaryComparison} from "./PayrollLegacySalaryComparison";
 import {PayrollDailySourceReference} from "./PayrollDailySourceReference";
 import PayrollStandaloneComponents from "./payroll-components";
 import { summarizePersistedPayrollItems } from "./payroll-summary";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { useCompany } from "@/contexts/CompanyContext";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,9 @@ type PayrollItem = {
   employee: { firstName: string; lastName: string } | null;
 };
 type RunDetail = { run: PayrollRun; items: PayrollItem[]; integrityError?: string | null };
+type PayrollCapabilities = { companyId: number; canCreateDraft: boolean; canEditItems: boolean;
+  canPreviewSetup?:boolean; canReviewComponents?:boolean; canReviewApproval?:boolean;
+  canPostAccounting?:boolean; canRegisterFinancialPeriod?:boolean; previewSetupStatus?:string };
 const money = (value: number | string) => new Intl.NumberFormat("id-ID", {
   style: "currency", currency: "IDR", maximumFractionDigits: 0,
 }).format(Number(value || 0));
@@ -83,6 +86,9 @@ export default function PayrollWorkspace() {
   const { activeCompany, activeCompanyId, isConsolidated, isLoading: companyLoading } = useCompany();
   const companyId = !isConsolidated && Number.isSafeInteger(Number(activeCompanyId)) && Number(activeCompanyId) > 0
     ? Number(activeCompanyId) : null;
+  const currentCompany=useRef(companyId);
+  currentCompany.current=companyId;
+  const capabilityRequest=useRef(0);
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "reviewed" | "approved" | "paid">("all");
   const [canCreateDraft, setCanCreateDraft] = useState(false);
@@ -108,16 +114,43 @@ export default function PayrollWorkspace() {
   const endpoint = companyId === null ? "" : `/api/payroll/runs?companyId=${companyId}`;
   const runUrl = (id: number, suffix = "") => `/api/payroll/runs/${id}${suffix}?companyId=${companyId}`;
 
+  function applyCapabilities(scope:number,capabilities:PayrollCapabilities|null){
+    const c=capabilities?.companyId===scope?capabilities:null;
+    setCanCreateDraft(c?.canCreateDraft===true);
+    setCanEditItems(c?.canEditItems===true);
+    setCanPreviewSetup(c?.canPreviewSetup===true);
+    setCanReviewApproval(c?.canReviewApproval===true);
+    setCanPostAccounting(c?.canPostAccounting===true);
+    setCanRegisterFinancialPeriod(c?.canRegisterFinancialPeriod===true);
+    setCanReviewComponents(c?.canReviewComponents===true);
+    setPreviewSetupStatus(c?.previewSetupStatus??null);
+  }
   async function refresh(scopeCompanyId: number, id?: number | null) {
-    const response = await api<{ runs: PayrollRun[] }>(`/api/payroll/runs?companyId=${scopeCompanyId}`);
-    setRuns(response.runs.filter((r) => r.companyId === scopeCompanyId));
-    if (id != null) {
-      const chosen = response.runs.find((r) => r.id === id && r.companyId === scopeCompanyId);
-      setDetail(chosen ? await api<RunDetail>(`/api/payroll/runs/${id}?companyId=${scopeCompanyId}`) : null);
+    const generation=++capabilityRequest.current;
+    const current=()=>currentCompany.current===scopeCompanyId&&capabilityRequest.current===generation;
+    if(!current())return;
+    // Clear financial controls while server readiness is being revalidated.
+    applyCapabilities(scopeCompanyId,null);
+    const [response,capabilities]=await Promise.all([
+      api<{runs:PayrollRun[]}>(`/api/payroll/runs?companyId=${scopeCompanyId}`),
+      api<PayrollCapabilities>(`/api/payroll/capabilities?companyId=${scopeCompanyId}`),
+    ]);
+    if(!current())return;
+    if(capabilities.companyId!==scopeCompanyId)throw Error("Lingkup kapabilitas Payroll tidak cocok.");
+    setRuns(response.runs.filter(r=>r.companyId===scopeCompanyId));
+    applyCapabilities(scopeCompanyId,capabilities);
+    if(id!=null){
+      const chosen=response.runs.find(r=>r.id===id&&r.companyId===scopeCompanyId);
+      const updated=chosen?await api<RunDetail>(`/api/payroll/runs/${id}?companyId=${scopeCompanyId}`):null;
+      if(!current())return;
+      if(updated&&(updated.run.id!==id||updated.run.companyId!==scopeCompanyId))
+        throw Error("Lingkup rincian tidak cocok.");
+      setDetail(updated);
     }
   }
 
   useEffect(() => {
+    ++capabilityRequest.current;
     setRuns([]);
     setCanCreateDraft(false);
     setCanEditItems(false);
@@ -137,25 +170,21 @@ export default function PayrollWorkspace() {
     setNotice("");
     if (companyId == null) { setLoading(false); return; }
     let cancelled = false;
+    const generation=++capabilityRequest.current;
+    const current=()=>!cancelled&&currentCompany.current===companyId&&capabilityRequest.current===generation;
     setLoading(true);
     Promise.all([
       api<{ runs: PayrollRun[] }>(`/api/payroll/runs?companyId=${companyId}`),
-      api<{ companyId: number; canCreateDraft: boolean; canEditItems: boolean; canPreviewSetup?: boolean; canReviewComponents?: boolean; canReviewApproval?: boolean; canPostAccounting?:boolean; canRegisterFinancialPeriod?:boolean; previewSetupStatus?: string }>(`/api/payroll/capabilities?companyId=${companyId}`),
+      api<PayrollCapabilities>(`/api/payroll/capabilities?companyId=${companyId}`),
     ])
       .then(([{ runs: result }, capabilities]) => {
-        if (cancelled) return;
-        setRuns(result.filter((r) => r.companyId === companyId));
-        setCanCreateDraft(capabilities.companyId === companyId && capabilities.canCreateDraft === true);
-        setCanEditItems(capabilities.companyId === companyId && capabilities.canEditItems === true);
-        setCanPreviewSetup(capabilities.companyId === companyId && capabilities.canPreviewSetup === true);
-        setCanReviewApproval(capabilities.companyId===companyId&&capabilities.canReviewApproval===true);
-        setCanPostAccounting(capabilities.companyId===companyId&&capabilities.canPostAccounting===true);
-        setCanRegisterFinancialPeriod(capabilities.companyId===companyId&&capabilities.canRegisterFinancialPeriod===true);
-        setCanReviewComponents(capabilities.companyId === companyId && capabilities.canReviewComponents === true);
-        setPreviewSetupStatus(capabilities.companyId === companyId ? (capabilities.previewSetupStatus ?? null) : null);
+        if(!current())return;
+        if(capabilities.companyId!==companyId)throw Error("Lingkup kapabilitas Payroll tidak cocok.");
+        setRuns(result.filter(r=>r.companyId===companyId));
+        applyCapabilities(companyId,capabilities);
       })
-      .catch((e) => { if (!cancelled) setError(e.message); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .catch((e) => { if(current()){applyCapabilities(companyId,null);setError(e.message);} })
+      .finally(() => { if(current())setLoading(false); });
     return () => { cancelled = true; };
   }, [companyId]);
 
@@ -316,7 +345,7 @@ export default function PayrollWorkspace() {
                 )}
               </TabsList>
             </Tabs>
-            <p className="text-xs text-muted-foreground">Filter hanya menampilkan status asli dari database. Persetujuan DEV memerlukan konfigurasi khusus; pembayaran dan ekspor belum diaktifkan.</p>
+            <p className="text-xs text-muted-foreground">Filter hanya menampilkan status asli dari database. Persetujuan dan posting hanya tersedia ketika server mengonfirmasi sesi dan runtime siap; pembayaran dan ekspor belum diaktifkan.</p>
           </CardContent>
         </Card>
         <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
@@ -334,7 +363,7 @@ export default function PayrollWorkspace() {
           </Card>
           <Card><CardHeader><CardTitle className="text-lg">Rincian Payroll</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              {!detail || detail.run.id !== selectedId ? <p className="text-sm text-muted-foreground">Pilih periode untuk melihat perhitungan.</p> : <>
+              {!detail || detail.run.id !== selectedId || detail.run.companyId !== companyId ? <p className="text-sm text-muted-foreground">Pilih periode untuk melihat perhitungan.</p> : <>
                 {detail.integrityError && <div role="alert" className="flex gap-2 rounded-md border border-red-500/40 p-3 text-sm text-red-500"><AlertTriangle className="h-4 w-4 shrink-0" />{detail.integrityError}</div>}
                 <div className="flex flex-wrap gap-2">
                   <Badge>{displayStatus(detail.run)}</Badge>
@@ -376,7 +405,7 @@ export default function PayrollWorkspace() {
                     setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
                     setRuns(previous=>previous.map(r=>r.id===id&&r.companyId===scope?updated.run:r));
                   }}/>}
-                {detail.run.status==="reviewed" && detail.run.companyId===companyId && <PayrollAccountingPostingPanel
+                {detail.run.status==="reviewed" && detail.run.companyId===companyId && (canReviewApproval||canPostAccounting) && <PayrollAccountingPostingPanel
                   key={companyId+":"+detail.run.id} companyId={companyId} runId={detail.run.id}
                   canPostAccounting={canPostAccounting}
                   onPosted={async()=>{
@@ -386,7 +415,7 @@ export default function PayrollWorkspace() {
                     setDetail(previous=>previous?.run.id===id&&previous.run.companyId===scope?updated:previous);
                     setRuns(previous=>previous.map(r=>r.id===id&&r.companyId===scope?updated.run:r));
                   }}/>}
-                {detail.run.status==="reviewed"&&!canPostAccounting&&<p role="status" className="rounded-md border border-amber-500/40 p-3 text-sm text-amber-700">Runtime jurnal akrual DEV khusus belum siap. Tidak ada jurnal atau pembayaran yang dibuat.</p>}
+                {detail.run.status==="reviewed"&&!canPostAccounting&&<p role="status" className="rounded-md border border-amber-500/40 p-3 text-sm text-amber-700">Runtime jurnal akrual khusus belum siap. Tidak ada jurnal atau pembayaran yang dibuat.</p>}
                 {draft && canReviewComponents && detail.run.companyId === companyId && <>
                   <PayrollLegacySalaryComparison companyId={companyId} runId={detail.run.id}/>
                   <PayrollDailySourceReference key={`${companyId}:${detail.run.id}`} year={detail.run.year} month={detail.run.month}/>
