@@ -36,3 +36,8 @@ export function isProdPayrollOtpSession(session: Session | null | undefined, env
     session.issuedAt<=now && session.expiresAt>now && session.expiresAt>session.issuedAt &&
     session.expiresAt-session.issuedAt<=8*60*60*1000;
 }
+
+/** Independent HTTP release switch. OTP eligibility by itself never enables writes. */
+export function prodPayrollHttpEnabled(env: Env = process.env): boolean {
+  return env.PAYROLL_PROD_HTTP_ENABLED === "true" && prodPayrollOtpAccount(env) !== null;
+}
