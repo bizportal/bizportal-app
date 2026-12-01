@@ -8,6 +8,7 @@ import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview"
 import { assertPayrollLedgerMirror, type PayrollLedgerRow, type PayrollJournalLine } from "./payroll-accounting-ledger";
 import { assertKasbonPrincipalBalance, centsToMoney, moneyToCents, payrollMonth } from "./payroll-kasbon-automatic";
 import { payrollSuperAdminApprovalDigest, readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
+import { isPinnedProdPayrollAuthority, prodPayrollHttpEnabled, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
 
 /** Shared application service. DEV HTTP adapter exists behind default-OFF gates;
  * it cannot post until trusted server bootstrap supplies the restricted binding.
@@ -155,7 +156,7 @@ async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter
   if (runs.rows.length !== 1 || !run) fail("RUN_NOT_FOUND_IN_COMPANY");
   const receipt = readPayrollSuperAdminApprovalReceipt(run.notes, run.approved_at, run.status);
   if (!receipt || receipt.actorId !== request.actor.id || receipt.actorEmail !== request.actor.email.trim().toLowerCase() ||
-      receipt.digest !== request.expectedDigest) fail("APPROVAL_RECEIPT_MISMATCH");
+      receipt.digest !== request.expectedDigest || (receipt.actorRole ?? "super_admin") !== request.actor.role) fail("APPROVAL_RECEIPT_MISMATCH");
   if (run.payment_entry_id != null) fail("PAYMENT_ALREADY_LINKED");
   const replay = run.status === "approved" && run.posting_status === "posted" && id(run.accounting_entry_id ?? 0);
   if (!replay && (run.status !== "reviewed" || run.posting_status !== "pending" || run.accounting_entry_id != null))
@@ -371,6 +372,11 @@ export async function postReviewedProdPayrollAccrualTransaction(
   const assertGate = () => {
     if (JSON.stringify(readProdSettlementConfig(process.env)) !== configKey)
       fail("PROD_CONFIGURATION_CHANGED");
+    // Owner is permitted only through an explicitly pinned and authorized PROD
+    // HTTP composition, never through DEV or the direct test/legacy entry.
+    if(request.actor.role==="owner" && (!assertRequestGate || !prodPayrollHttpEnabled() ||
+        request.companyId!==PROD_PAYROLL_COMPANY_ID || !isPinnedProdPayrollAuthority(request.actor)))
+      fail("TRUSTED_ACTOR_AND_SCOPE_REQUIRED");
     assertRequestGate?.();
   };
   return postWithProfile(pool, writer, request, "prod", assertGate);
@@ -381,7 +387,7 @@ async function postWithProfile(
   profile: SettlementProfile, assertGate: () => void,
 ) {
   if (!id(request.companyId) || !id(request.runId) || !/^[0-9a-f]{64}$/.test(request.expectedDigest) ||
-      request.actor?.role !== "super_admin" || !request.actor.id?.trim() ||
+      (request.actor?.role !== "super_admin" && !(profile==="prod" && request.actor?.role==="owner")) || !request.actor.id?.trim() ||
       !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(request.actor.email ?? "")) fail("TRUSTED_ACTOR_AND_SCOPE_REQUIRED");
   if (!writer || writer.transactionalAccrualVersion !== "payroll-accrual-atomic-v1" ||
       typeof writer.postAccrualJournal !== "function") fail("TRANSACTIONAL_WRITER_REQUIRED");
