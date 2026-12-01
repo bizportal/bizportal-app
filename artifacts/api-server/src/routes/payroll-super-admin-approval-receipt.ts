@@ -6,6 +6,7 @@ export const PAYROLL_SUPER_ADMIN_APPROVAL_MARKER = "[PAYROLL_SUPER_ADMIN_APPROVA
 export type PayrollSuperAdminApprovalReceipt = {
   actorId: string;
   actorEmail: string;
+  actorRole?: "owner" | "super_admin";
   digest: string;
   note: string;
 };
@@ -38,7 +39,10 @@ export function readPayrollSuperAdminApprovalReceipt(
       if (!actorId || !validEmail || !/^[0-9a-f]{64}$/.test(digest) || note.length < 10 || note.length > 500) {
         return null;
       }
-      return { actorId, actorEmail, digest, note };
+      if(value.actorRole!==undefined && value.actorRole!=="owner" && value.actorRole!=="super_admin")return null;
+      return { actorId, actorEmail, digest, note,
+        ...(value.actorRole!==undefined?{actorRole:value.actorRole}:{}),
+      };
     } catch {
       return null;
     }
