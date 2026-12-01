@@ -1,6 +1,8 @@
 import app from "./app";
 import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
+import { prepareProdPayrollSettlementRuntime } from "./routes/payroll-prod-settlement-bootstrap";
+import { prodPayrollHttpEnabled } from "./routes/payroll-prod-otp-policy";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
 import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
 import { logger } from "./lib/logger";
@@ -45,6 +47,17 @@ async function initializeProductionSessionSigningInBackground(
         : "Production session signing recovered after retry",
     );
     startupInitializationTimer = null;
+    // Explicit opt-in only, after signed-session initialization. This is a
+    // readiness probe, not an approval or posting. Do not schedule retries.
+    if (prodPayrollHttpEnabled()) {
+      try {
+        const binding=await prepareProdPayrollSettlementRuntime();
+        logger.info({prepared:binding!==null},"PROD Payroll atomic runtime readiness");
+      } catch(error) {
+        const diagnostic=payrollStartupDiagnostic(error);
+        logger.warn({code:"PAYROLL_PROD_SETTLEMENT_BOOTSTRAP_UNAVAILABLE",...diagnostic},"PROD Payroll runtime remains closed");
+      }
+    }
   } catch (error) {
     const exponent = Math.min(Math.max(attempt - 1, 0), 5);
     const backoffMs = Math.min(

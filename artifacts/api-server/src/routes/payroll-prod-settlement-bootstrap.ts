@@ -77,3 +77,13 @@ export async function prepareProdPayrollSettlementRuntime(): Promise<ProdPayroll
   try { return await promise; }
   finally { if (pending?.promise === promise) pending = null; }
 }
+
+/** No I/O or implicit initialization. Only a successfully preflighted binding
+ * under the same immutable configuration can be used by an HTTP consumer. */
+export function getReadyProdPayrollSettlementRuntime(): ProdPayrollSettlementBinding | null {
+  try {
+    const cfg = readProdSettlementConfig(process.env);
+    return installed && cfg && isProductionSessionSigningReady() && installed.key === JSON.stringify(cfg)
+      ? installed.binding : null;
+  } catch { return null; }
+}
