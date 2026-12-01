@@ -317,6 +317,21 @@ class ApprovalError extends Error {
   }
 }
 
+// Synthetic DEV QA mutations are NEVER payment evidence, even after a status change.
+// Read both independent DB markers before any approval or journal side effect.
+const syntheticBankMutationSql = `(
+  coalesce(source, '') = 'dev_qa_synthetic'
+  or lower(coalesce(raw_payload->>'synthetic', 'false')) = 'true'
+)`;
+function assertBankMutationIsFinanciallyReal(synthetic: boolean): void {
+  if (synthetic) {
+    throw new ApprovalError(
+      "Mutasi DEV QA hanya untuk simulasi. Persetujuan dan posting pembayaran diblokir.",
+      409, "DEV_QA_SYNTHETIC_FINANCIAL_ACTION_BLOCKED",
+    );
+  }
+}
+
 function textValue(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
@@ -3568,10 +3583,12 @@ export async function approveBankMutation(
     company_id: number | null;
     bank_account_id: string | number | null;
     journal_entry_id: number | null;
+    is_dev_qa_synthetic: boolean;
   }>(
     `select id, status, amount, direction, transaction_date::text as transaction_date, description,
             mutation_key, bank_reference, canonical_key, provider_order_id,
-            company_id, bank_account_id, journal_entry_id
+            company_id, bank_account_id, journal_entry_id,
+            ${syntheticBankMutationSql} as is_dev_qa_synthetic
        from public.bank_mutations
       where id = $1
       for update`,
@@ -3579,6 +3596,7 @@ export async function approveBankMutation(
   );
   const mutation = mutationResult.rows[0];
   if (!mutation) throw new ApprovalError("Mutasi tidak ditemukan", 404, "NOT_FOUND");
+  assertBankMutationIsFinanciallyReal(mutation.is_dev_qa_synthetic);
   if (mutation.company_id == null) {
     throw new ApprovalError("Mutasi tidak memiliki company_id yang valid; approval diblokir.", 422, "COMPANY_SCOPE_REQUIRED");
   }
@@ -4118,12 +4136,15 @@ export async function postBankMutationCanonical(
   actor: ApprovalActor,
   meta: Record<string, unknown>,
 ): Promise<{ journal_entry_id: number; status: "posted"; idempotent: boolean }> {
-  const locked = await client.query<{ status: string; journal_entry_id: number | null; company_id: number | null }>(
-    `select status, journal_entry_id, company_id from public.bank_mutations where id=$1 for update`,
+  const locked = await client.query<{ status: string; journal_entry_id: number | null; company_id: number | null; is_dev_qa_synthetic: boolean }>(
+    `select status, journal_entry_id, company_id,
+            ${syntheticBankMutationSql} as is_dev_qa_synthetic
+       from public.bank_mutations where id=$1 for update`,
     [mutationId],
   );
   const mutation = locked.rows[0];
   if (!mutation) throw new ApprovalError("Mutasi tidak ditemukan.", 404, "NOT_FOUND");
+  assertBankMutationIsFinanciallyReal(mutation.is_dev_qa_synthetic);
   if (actor.companyId != null && mutation.company_id !== actor.companyId) {
     throw new ApprovalError("Mutasi berada di perusahaan yang berbeda.", 403, "COMPANY_SCOPE_FORBIDDEN");
   }
@@ -4452,8 +4473,10 @@ router.post("/bank-reconciliation/:mutationId/post", async (req, res): Promise<v
     const mutationResult = await client.query<{
       status: string;
       journal_entry_id: number | null;
+      is_dev_qa_synthetic: boolean;
     }>(
-      `select status,journal_entry_id
+      `select status,journal_entry_id,
+              ${syntheticBankMutationSql} as is_dev_qa_synthetic
          from public.bank_mutations
         where id=$1
         for update`,
@@ -4461,6 +4484,7 @@ router.post("/bank-reconciliation/:mutationId/post", async (req, res): Promise<v
     );
     const mutation = mutationResult.rows[0];
     if (!mutation) throw new ApprovalError("Mutasi tidak ditemukan.", 404, "NOT_FOUND");
+    assertBankMutationIsFinanciallyReal(mutation.is_dev_qa_synthetic);
 
     if (mutation.status === "posted" && mutation.journal_entry_id != null) {
       await client.query("commit");

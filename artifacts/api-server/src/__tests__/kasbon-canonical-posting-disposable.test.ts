@@ -73,7 +73,8 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
       ALTER TABLE public.bank_mutations ADD COLUMN transaction_date date, ADD COLUMN description text,
         ADD COLUMN mutation_key text, ADD COLUMN bank_reference text, ADD COLUMN canonical_key text,
         ADD COLUMN provider_order_id text, ADD COLUMN bank_account_id text, ADD COLUMN approved_by text,
-        ADD COLUMN linked_transaction_type text, ADD COLUMN linked_transaction_id integer;
+        ADD COLUMN linked_transaction_type text, ADD COLUMN linked_transaction_id integer,
+        ADD COLUMN source text, ADD COLUMN raw_payload jsonb;
       ALTER TABLE public.accounting_entries ADD COLUMN entry_number text UNIQUE, ADD COLUMN journal_id integer,
         ADD COLUMN date date, ADD COLUMN ref text, ADD COLUMN description text, ADD COLUMN created_by_id text;
       ALTER TABLE public.accounting_entry_lines ADD COLUMN description text;
@@ -510,6 +511,44 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     expect(await discover(33,"Gaji Fixtureperson November 2026")).toBe("matched");
     return Number((await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].id);
   }
+  it.each([
+    ["independent source tag", "dev_qa_synthetic", null],
+    ["synthetic JSON marker despite normal-looking source", "google_sheet", {synthetic:true}],
+  ])("signed HTTP refuses synthetic QA approval: %s",async(_label,source,payload)=>{
+    const matchId=await seedSignedHttpPayroll();
+    await db.query(
+      "UPDATE public.bank_mutations SET source=$1,raw_payload=$2::jsonb WHERE id=33",
+      [source,payload ? JSON.stringify(payload) : null],
+    );
+    const refused=await signedHttpPost("/api/bank-reconciliation/33/approve",{match_id:matchId});
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("DEV_QA_SYNTHETIC_FINANCIAL_ACTION_BLOCKED");
+    expect((await db.query("SELECT status,journal_entry_id FROM public.bank_mutations WHERE id=33")).rows[0])
+      .toEqual({status:"matched",journal_entry_id:null});
+    expect((await db.query("SELECT status FROM public.bank_reconciliation_matches WHERE id=$1",[matchId])).rows[0].status).toBe("candidate");
+    expect((await db.query("SELECT COUNT(*)::int n FROM public.accounting_entries WHERE source='bank_reconciliation' AND source_id=33")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT COUNT(*)::int n FROM public.salary_payments")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(false);
+  });
+  it("signed HTTP and canonical service refuse posting a draft if the source changes to synthetic after approval",async()=>{
+    const matchId=await seedSignedHttpPayroll();
+    const approved=await signedHttpPost("/api/bank-reconciliation/33/approve",{match_id:matchId});
+    expect(approved.status).toBe(200);
+    const journalId=Number(approved.body.journal_entry_id);
+    await db.query("UPDATE public.bank_mutations SET raw_payload=$1::jsonb WHERE id=33",[JSON.stringify({synthetic:true})]);
+    const refused=await signedHttpPost("/api/bank-reconciliation/33/post");
+    expect(refused).toMatchObject({status:409,body:{code:"DEV_QA_SYNTHETIC_FINANCIAL_ACTION_BLOCKED"}});
+    await expect(postNew(journalId,matchId)).rejects.toMatchObject({
+      code:"DEV_QA_SYNTHETIC_FINANCIAL_ACTION_BLOCKED",
+    });
+    expect((await db.query("SELECT status,journal_entry_id,accounting_posted FROM public.bank_mutations WHERE id=33")).rows[0])
+      .toMatchObject({status:"approved_pending_posting",journal_entry_id:journalId});
+    expect((await db.query("SELECT status FROM public.accounting_entries WHERE id=$1",[journalId])).rows[0].status).toBe("draft");
+    expect((await db.query("SELECT status FROM public.bank_reconciliation_matches WHERE id=$1",[matchId])).rows[0].status).toBe("approved");
+    expect((await db.query("SELECT COUNT(*)::int n FROM public.salary_payments")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(false);
+  });
+
   it("signed-cookie HTTP blocks stale Payroll candidate before approving or creating a journal",async()=>{
     const matchId=await seedSignedHttpPayroll();
     await db.query("UPDATE public.payroll_runs SET posting_status='pending',accounting_entry_id=NULL WHERE id=51");
