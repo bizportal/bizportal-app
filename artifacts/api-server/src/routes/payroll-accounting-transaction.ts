@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg";
+import { PROD_SETTLEMENT_ROLE, readProdSettlementConfig } from "./payroll-prod-settlement-config";
+import { verifyProdPayrollSettlementRuntime } from "./payroll-accounting-runtime-preflight";
 import { lockLegacyInstallments, confirmLegacyInstallment, type InstallmentContext } from "./payroll-legacy-installments";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { prepareReviewedPayrollAccrual, type PayrollHandoffInput, type PayrollHandoffAccount } from "./payroll-accounting-handoff";
@@ -7,7 +9,7 @@ import { assertPayrollLedgerMirror, type PayrollLedgerRow, type PayrollJournalLi
 import { assertKasbonPrincipalBalance, centsToMoney, moneyToCents, payrollMonth } from "./payroll-kasbon-automatic";
 import { payrollSuperAdminApprovalDigest, readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
 
-/** DEV application service. HTTP adapter exists behind default-OFF gates;
+/** Shared application service. DEV HTTP adapter exists behind default-OFF gates;
  * it cannot post until trusted server bootstrap supplies the restricted binding.
  * `actor` must come from the existing signed-session verifier, never request JSON.
  * The caller must supply the dedicated settlement pool and the VERIFIED patched
@@ -124,15 +126,17 @@ async function verifyPersistedJournal(client: PoolClient, companyId: number, run
   assertPayrollLedgerMirror({ companyId, runId, entryNumber: j.entry_number, date: j.date }, lines.rows, ledger.rows);
   return j.date;
 }
-async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter, request: PayrollAtomicRequest) {
+type SettlementProfile = "dev" | "prod";
+async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter, request: PayrollAtomicRequest, profile: SettlementProfile) {
+  const expectedRole = profile === "prod" ? PROD_SETTLEMENT_ROLE : "bizportal_payroll_settlement_dev";
   const { companyId, runId } = request;
   await client.query("SET LOCAL lock_timeout = '5s'");
   await client.query("SET LOCAL statement_timeout = '20s'");
   const identity = await client.query<{ name: string; login: string; rolsuper: boolean; rolbypassrls: boolean }>(
     `SELECT current_user AS name, session_user AS login,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`);
   const principal = identity.rows[0];
-  if (!principal || principal.name !== "bizportal_payroll_settlement_dev" || principal.login !== principal.name ||
-      principal.rolsuper || principal.rolbypassrls) fail("DEDICATED_SETTLEMENT_ROLE_REQUIRED");
+  if (identity.rows.length !== 1 || !principal || principal.name !== expectedRole || principal.login !== principal.name ||
+      principal.rolsuper !== false || principal.rolbypassrls !== false) fail("DEDICATED_SETTLEMENT_ROLE_REQUIRED");
   await client.query("SELECT set_config('app.payroll_company_id',$1,true)", [String(companyId)]);
   // Serialize with Draft apply and single approval on the same run lock.
   await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)", [companyId, -runId]);
@@ -192,7 +196,8 @@ async function execute(client: PoolClient, writer: TransactionBoundPayrollWriter
       fail("OTHER_DEDUCTION_MAPPING_REQUIRED");
     mapping.otherDeductionPayableAccountId = m.accountId;
   }
-  const legacyEnabled=process.env.PAYROLL_DEV_LEGACY_INSTALLMENT_LINK_ENABLED === "true";
+  // PROD cannot inherit the separately gated DEV legacy installment writer.
+  const legacyEnabled=profile === "dev" && process.env.PAYROLL_DEV_LEGACY_INSTALLMENT_LINK_ENABLED === "true";
   const legacyAllocations = await client.query(`SELECT a.id FROM public.payroll_cash_advance_allocations a
     JOIN public.payroll_items i ON i.id=a.payroll_item_id WHERE i.run_id=$1 LIMIT 1`, [runId]);
   if (legacyAllocations.rows.length && !legacyEnabled) fail("LEGACY_ALLOCATIONS_REQUIRE_RECONCILIATION");
@@ -348,17 +353,48 @@ export async function postReviewedPayrollAccrualTransaction(
 ) {
   if (process.env.APP_ENV !== "development" || process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED !== "true")
     fail("DEV_POSTING_DISABLED");
+  return postWithProfile(pool, writer, request, "dev", () => {});
+}
+
+/** Staged PROD entry point for trusted server composition only. It is NOT
+ * mounted by HTTP/startup in this change. A future bootstrap must supply
+ * the verified artifact and TLS/project-pinned dedicated connection.
+ * The caller must already have verified the signed OTP actor and company.
+ */
+export async function postReviewedProdPayrollAccrualTransaction(
+  pool: Pick<Pool, "connect">, writer: TransactionBoundPayrollWriter, request: PayrollAtomicRequest,
+) {
+  const config = readProdSettlementConfig(process.env);
+  if (!config) fail("PROD_POSTING_DISABLED");
+  const configKey = JSON.stringify(config);
+  const assertGate = () => {
+    if (JSON.stringify(readProdSettlementConfig(process.env)) !== configKey)
+      fail("PROD_CONFIGURATION_CHANGED");
+  };
+  return postWithProfile(pool, writer, request, "prod", assertGate);
+}
+
+async function postWithProfile(
+  pool: Pick<Pool, "connect">, writer: TransactionBoundPayrollWriter, request: PayrollAtomicRequest,
+  profile: SettlementProfile, assertGate: () => void,
+) {
   if (!id(request.companyId) || !id(request.runId) || !/^[0-9a-f]{64}$/.test(request.expectedDigest) ||
       request.actor?.role !== "super_admin" || !request.actor.id?.trim() ||
       !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(request.actor.email ?? "")) fail("TRUSTED_ACTOR_AND_SCOPE_REQUIRED");
   if (!writer || writer.transactionalAccrualVersion !== "payroll-accrual-atomic-v1" ||
       typeof writer.postAccrualJournal !== "function") fail("TRANSACTIONAL_WRITER_REQUIRED");
+  assertGate();
+  if (profile === "prod") await verifyProdPayrollSettlementRuntime(pool);
   for (let attempt = 0; attempt < 3; attempt++) {
+    assertGate();
     const client = await pool.connect();
     let discard: Error | undefined;
     try {
       await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-      const result = await execute(client, writer, request);
+      assertGate();
+      const result = await execute(client, writer, request, profile);
+      // A changed/disabled production gate cannot commit pending work.
+      assertGate();
       await client.query("COMMIT");
       return result;
     } catch (error) {
