@@ -42,9 +42,8 @@ async function createFixtureTable(table:any){
  }
  await admin.query('CREATE TABLE '+quote(t.name)+'('+fields.join(',')+')');
 }
-async function reset(){
+async function reset(f=fixture()){
  await admin.query('TRUNCATE cash_advance_installment_schedules,payroll_cash_advance_allocations,fleet_ledger_entries,accounting_entry_lines,accounting_entries,ledger_events,financial_outbox_events,payroll_runs,payroll_items,cash_advances,payroll_kasbon_auto_reservations,journal_sequences,salary_payments,cash_advance_repayments RESTART IDENTITY');
- const f=fixture();
  await admin.query("INSERT INTO payroll_runs(id,company_id,year,month,status,posting_status,approved_at,notes) VALUES(32,1,2026,11,'draft','pending',$1,$2),(33,2,2026,11,'reviewed','pending',$1,'other company')",[f.run.approvedAt,f.run.notes]);
  const i=f.items[0]!;
  await admin.query('INSERT INTO payroll_items(id,run_id,employee_id,base_salary,allowance,gross_salary,bpjs_jht_employee,bpjs_kes_employee,pph21,other_deductions,kasbon_deduction,total_deductions,net_salary,is_paid) VALUES(11,32,101,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false)',[i.baseSalary,i.allowance,i.grossSalary,i.bpjsJhtEmployee,i.bpjsKesEmployee,i.pph21,i.otherDeductions,i.kasbonDeduction,i.totalDeductions,i.netSalary]);

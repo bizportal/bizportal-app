@@ -9,7 +9,7 @@
  const sessionAuth=await import('./dev-auth');
  const bootstrap=await import('./payroll-prod-settlement-bootstrap');
  const httpApi=await import('./payroll-prod-accounting-http');
- const codeRecipient=receipt.actorEmail;
+ let codeRecipient=receipt.actorEmail;
  let capturedCode:string|null=null,secretReads=0,poolRequests=0,emailsSent=0;
  process.env.PAYROLL_PROD_HTTP_ENABLED='true';
  process.env.PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED='true';
@@ -142,6 +142,80 @@
   assert.equal(bodies[0].entryId,bodies[1].entryId);
   assert.equal((await state()).entries,1);assert.equal((await state()).payments,0);
   ok('PROD_HTTP concurrent signed requests commit exactly one journal');
+  // A separate synthetic Owner account uses the same real OTP route and
+  // native transaction. Keep the existing Super Admin tests and guards intact.
+  await reset();
+  const ownerId='synthetic-payroll-owner',ownerEmail='owner@example.test';
+  const ownerFixture=fixture();
+  const ownerReceipt={...receipt,actorId:ownerId,actorEmail:ownerEmail,actorRole:'owner',
+    note:'Owner approved synthetic payroll for isolated test only'};
+  ownerFixture.run.notes=PAYROLL_SUPER_ADMIN_APPROVAL_MARKER+' '+JSON.stringify(ownerReceipt);
+  await admin.query("INSERT INTO public.users VALUES($1,$2,'owner',1,'active',true)",[ownerId,ownerEmail]);
+  process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_PROD=ownerId;
+  process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_PROD=ownerEmail;
+  process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD='owner';
+  codeRecipient=ownerEmail;
+  try{
+   assert.equal((await requestPost(cookie)).status,401);await unchanged();
+   ok('PROD_OWNER prior Super Admin OTP session cannot authorize Owner posting');
+   assert.equal((await send('/auth/email-otp/send',{email:ownerEmail})).status,202);
+   assert.equal(emailsSent,2);assert.ok(capturedCode);
+   const row=(await admin.query("SELECT code_hash,verified_at FROM public.bizportal_email_otp_codes WHERE email=$1",[ownerEmail])).rows[0];
+   assert.ok(row.code_hash.startsWith('$2'));assert.notEqual(row.code_hash,capturedCode);
+   assert.equal(row.verified_at,null);
+   const ownerVerified=await send('/auth/email-otp/verify',{email:ownerEmail,code:capturedCode});
+   assert.equal(ownerVerified.status,200);
+   const ownerHeader=ownerVerified.headers.get('set-cookie')||'';
+   assert.match(ownerHeader,/^bizportal_supabase_session=/);assert.match(ownerHeader,/HttpOnly/);assert.match(ownerHeader,/Secure/);
+   const ownerCookie=ownerHeader.split(';')[0]!;
+   const ownerSession=sessionAuth.getProductionSession({headers:{cookie:ownerCookie}} as any);
+   assert.equal(ownerSession?.id,ownerId);assert.equal(ownerSession?.email,ownerEmail);
+   assert.equal(ownerSession?.authMethod,'payroll_email_otp');assert.equal(ownerSession?.payrollAuthRole,'owner');
+   assert.equal((await send('/auth/email-otp/verify',{email:ownerEmail,code:capturedCode})).status,400);
+   capturedCode=null;
+   assert.equal((await admin.query("SELECT count(*)::int n FROM public.bizportal_email_otp_codes WHERE email=$1 AND verified_at IS NOT NULL",[ownerEmail])).rows[0].n,1);
+   ok('PROD_OWNER real local OTP hashing, consumption and role-bound session');
+   // The current fixture still has the original Super Admin approval receipt.
+   assert.equal((await requestPost(ownerCookie)).status,409);await unchanged();
+   ok('PROD_OWNER cannot post a run approved by the different Super Admin identity');
+   // Approval is pre-seeded ONLY in the disposable database. This is not a
+   // test of the actual approval-creation endpoint or live receipt issuance.
+   await reset(ownerFixture);await unchanged();
+   const approvalBefore=(await admin.query('SELECT approved_at,notes FROM payroll_runs WHERE id=32')).rows[0];
+   assert.equal(approvalBefore.notes,ownerFixture.run.notes);
+   let ownerFailureStatus:number|null=null;
+   await injectedFailure('payroll_runs','AFTER','UPDATE',async()=>{
+    ownerFailureStatus=(await requestPost(ownerCookie)).status;
+    if(ownerFailureStatus===503)throw Error('EXPECTED_HTTP_FAILURE');
+   });
+   assert.equal(ownerFailureStatus,503);await unchanged();
+   ok('PROD_OWNER actual database failure rolls back all financial writes');
+   const concurrentOwner=await Promise.all([requestPost(ownerCookie),requestPost(ownerCookie)]);
+   assert.ok(concurrentOwner.every(r=>r.status===200));
+   const ownerBodies=await Promise.all(concurrentOwner.map(r=>r.json())) as any[];
+   assert.ok(ownerBodies.every(b=>b.accountingPosted===true&&b.salaryPaid===false));
+   assert.equal(ownerBodies.filter(b=>b.reused===false).length,1);
+   assert.equal(ownerBodies[0].entryId,ownerBodies[1].entryId);
+   const ownerState=await state();
+   assert.deepEqual(ownerState,{entries:1,lines:6,audit:1,outbox:1,balance:'400000.00',reservation:'confirmed',
+    status:'approved',entry_id:ownerBodies[0].entryId,payments:0,repayments:1});
+   const ownerReplay=await requestPost(ownerCookie);
+   assert.equal(ownerReplay.status,200);
+   const ownerReplayBody=await ownerReplay.json() as any;
+   assert.equal(ownerReplayBody.reused,true);assert.equal(ownerReplayBody.entryId,ownerBodies[0].entryId);
+   assert.deepEqual(await state(),ownerState);
+   assert.deepEqual((await admin.query('SELECT approved_at,notes FROM payroll_runs WHERE id=32')).rows[0],approvalBefore);
+   assert.deepEqual((await admin.query('SELECT role,is_active FROM public.users WHERE id=$1',[ownerId])).rows[0],{role:'owner',is_active:true});
+   assert.deepEqual(await dependencySnapshot(),dependenciesBefore);
+   ok('PROD_OWNER exact single accrual under concurrent requests and replay; receipt and account unchanged; zero salary payments');
+   console.log('PROD_OWNER_OTP_POSTGRES_PASS',true,'APPROVAL_PRESEEDED',true,'SMTP_SIMULATED',true,
+    'LIVE_DATABASE_USED',false,'BANK_TRANSFER_SENT',false);
+  }finally{
+   delete process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD;
+   process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_PROD=receipt.actorId;
+   process.env.BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_PROD=receipt.actorEmail;
+   codeRecipient=receipt.actorEmail;
+  }
   await reset();
   process.env.PAYROLL_PROD_HTTP_ENABLED='false';
   assert.equal((await requestPost(cookie)).status,404);await unchanged();
