@@ -1337,11 +1337,14 @@ const CARD_BORDER: Record<string, string> = {
 
 /** Approve → draft journal. Only valid before posting. */
 const canApprove = (m: BankMutation) =>
-  m.status === "unmatched" || m.status === "matched" ||
-  m.status === "manual_review" || m.status === "duplicate_need_review";
+  m.source !== "dev_qa_synthetic" && (
+    m.status === "unmatched" || m.status === "matched" ||
+    m.status === "manual_review" || m.status === "duplicate_need_review"
+  );
 
 /** Post ke Accounting → promotes draft journal to posted. */
 const canPost = (m: BankMutation) =>
+  m.source !== "dev_qa_synthetic" &&
   m.status === "approved_pending_posting" &&
   m.journal_status !== "posted" &&
   !m.candidates?.some(c => c.candidate_source === CANONICAL_SETTLEMENT_SOURCE);
@@ -5980,6 +5983,11 @@ function MutationCard({
                   {m.description}
                   {m.provider_order_id && <span className="ml-1">· Ref: {m.provider_order_id}</span>}
                 </div>
+                {m.source === "dev_qa_synthetic" && (
+                  <div role="status" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                    SIMULASI DEV QA — bukan transaksi bank nyata. Persetujuan dan posting pembayaran diblokir.
+                  </div>
+                )}
                 {m.status === "posted" && finalPostedAccounts.length > 0 && (
                   <div
                     className="mt-2 rounded-md border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs dark:border-emerald-800 dark:bg-emerald-50/90"
