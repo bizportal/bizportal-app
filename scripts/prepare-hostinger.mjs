@@ -31,7 +31,7 @@ await mkdir(outputDir, { recursive: true });
 await cp(apiDist, outputDir, { recursive: true });
 await cp(webDist, path.join(outputDir, "public"), { recursive: true });
 const nativePayroll = await packageHostingerPayrollNative(outputDir);
-if (nativePayroll.packaged) console.log("Prepared private DEV Payroll native artifact:", nativePayroll);
+if (nativePayroll.packaged) console.log("Prepared private Payroll native artifact:", nativePayroll);
 
 
 await writeFile(
