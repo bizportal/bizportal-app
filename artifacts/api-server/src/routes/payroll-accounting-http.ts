@@ -74,7 +74,7 @@ function calendarDate(value: unknown): value is string {
   const time = Date.parse(value + "T00:00:00.000Z");
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
-function safeFailure(error: unknown): { status: number; code: string; message: string } {
+export function safeFailure(error: unknown): { status: number; code: string; message: string } {
   const code = error instanceof Error ? error.message : "";
   if (code === "PAYROLL_ATOMIC_RUN_NOT_FOUND_IN_COMPANY")
     return { status: 404, code: "PAYROLL_NOT_FOUND", message: "Payroll tidak ditemukan pada perusahaan terpilih." };
