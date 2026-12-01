@@ -4,12 +4,16 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 legacy_root=${1:?Supply the absolute path to the SHA-pinned legacy source snapshot}
 suite=${2:-native}
-[[ "$suite" = native || "$suite" = application || "$suite" = triggers || "$suite" = permissions || "$suite" = packaged || "$suite" = financial-setup ]] || { echo UNKNOWN_SUITE >&2; exit 2; }
+[[ "$suite" = native || "$suite" = application || "$suite" = triggers || "$suite" = permissions || "$suite" = packaged || "$suite" = financial-setup || "$suite" = prod-profile ]] || { echo UNKNOWN_SUITE >&2; exit 2; }
 [[ "$legacy_root" = /* ]] || { echo EXPLICIT_ABSOLUTE_SOURCE_REQUIRED >&2; exit 2; }
 command -v docker >/dev/null
 command -v node >/dev/null
 command -v patch >/dev/null
-docker image inspect postgres:16-alpine >/dev/null
+image=postgres:16-alpine
+if [[ "$suite" = prod-profile ]]; then
+ image=postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+fi
+docker image inspect "$image" >/dev/null
 if ss -lnt '( sport = :65432 )' | tail -n +2 | grep -q .; then echo DISPOSABLE_TEST_PORT_IN_USE >&2; exit 2; fi
 name="cst-payroll-atomic-fixture-$$"
 created=false
@@ -21,7 +25,7 @@ docker run --pull=never --rm -d --name "$name" --memory=256m \
  --tmpfs /var/lib/postgresql/data:rw -p 127.0.0.1:65432:5432 \
  -e POSTGRES_USER=postgres.xssrfshdrtdfupgqwfdw \
  -e POSTGRES_PASSWORD=ci-disposable-only -e POSTGRES_DB=payroll_ci \
- postgres:16-alpine >/dev/null
+ "$image" >/dev/null
 created=true
 ready=false
 for _ in $(seq 1 30); do
