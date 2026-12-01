@@ -10,9 +10,10 @@ import { isAbsolute } from "node:path";
 export const PROD_SETTLEMENT_ROLE = "bizportal_payroll_settlement_prod";
 export const PROD_SETTLEMENT_PROJECT = "nzdweipzckfszczzqtuw";
 export const PROD_SETTLEMENT_ORIGIN = "https://bizportal.cstlogistic.co.id";
-// The same release-pinned reproducible native accrual bytes as DEV.
-// This is a configuration check, not a substitute for byte verification.
-export const PROD_SETTLEMENT_NATIVE_PIN = "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972";
+// Independently reproduced PROD-gated artifact, built twice on isolated VPS
+// checkout 2629f1511b35. DEV hash/bytes are unchanged. This pin is not a
+// substitute for runtime byte verification.
+export const PROD_SETTLEMENT_NATIVE_PIN = "3517da378f41cc7d583f0979db26dffc107a880eefd775f5f15f4359e591f279";
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type ProdSettlementConfig = Readonly<{
