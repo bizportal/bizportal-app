@@ -79,7 +79,7 @@ try {
  let artifactHash=null;
  if(suite==='packaged'||suite==='prod-profile'){
   const {buildNativePayrollArtifact}=await import('../payroll-native-runtime/build-artifact.mjs');
-  const artifact=await buildNativePayrollArtifact(legacy);
+  const artifact=await buildNativePayrollArtifact(legacy,suite==='prod-profile'?'production':'development');
   fs.writeFileSync(fixedOut,artifact.bytes,{flag:'wx',mode:0o600});
   artifactHash=artifact.manifest.sha256;
   console.log('CLOSED_NATIVE_ARTIFACT_BUILT',artifactHash,'BYTES',artifact.bytes.length,'FINANCIAL_MOCKS',false);
@@ -162,7 +162,23 @@ assert.equal(prodConfig.PROD_SETTLEMENT_NATIVE_PIN,${JSON.stringify(artifactHash
  harness=harness.replaceAll('__ROOT__',root).replaceAll('__BASE__',baseOut).replaceAll('__FIXED__',fixedOut).replaceAll('__PREVIOUS__',previousOut);
  fs.writeFileSync(entry,helpers+'\n'+harness,{flag:'wx',mode:0o600});
  await build({entryPoints:[entry],outfile:output,bundle:true,platform:'node',format:'esm',logLevel:'silent',nodePaths:[api+'/node_modules',root+'/node_modules'],external:['pg','drizzle-orm','drizzle-orm/*',baseOut,fixedOut,previousOut],banner:{js:`import {createRequire as createNodeRequire} from 'node:module'; const require=createNodeRequire(import.meta.url);`}});
- await import(pathToFileURL(output).href);
+ try {
+  await import(pathToFileURL(output).href);
+ } catch(error) {
+  if(suite!=='prod-profile')throw error;
+  // Data-URL stack frames contain the entire bundled native module. Keep
+  // diagnostics bounded and do not log raw SQL, parameters or credentials.
+  const causes=[];
+  for(let e=error,n=0;e&&n<5;n++,e=e.cause){
+   const message=typeof e.message==='string'?e.message:'';
+   const code=typeof e.code==='string'&&/^[A-Z0-9_]{3,64}$/.test(e.code)?e.code:null;
+   const name=typeof e.name==='string'&&/^[A-Za-z]{1,64}$/.test(e.name)?e.name:'Error';
+   const token=/^[A-Z][A-Z0-9_]{3,100}$/.test(message)?message:null;
+   causes.push({name,code,token});
+  }
+  console.error('PROD_PROFILE_FAILURE',JSON.stringify(causes));
+  process.exitCode=1;
+ }
 } finally {
  for(const f of artifactFiles)fs.rmSync(f,{force:true});fs.rmSync(stage,{recursive:true,force:true});
 }
