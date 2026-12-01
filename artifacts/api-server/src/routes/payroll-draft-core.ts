@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PayrollDbClient } from "@workspace/db";
 import { moneyToCents, payrollMonth } from "./payroll-kasbon-automatic";
-import { loadEffectivePayrollSetupPreview } from "./payroll-setup-effective-read";
+import { loadEffectivePayrollSetupPreview,type PayrollSetupProjectionProfile } from "./payroll-setup-effective-read";
 import { PAYROLL_SUPER_ADMIN_APPROVAL_MARKER } from "./payroll-super-admin-approval-receipt";
 
 type QueryClient=Pick<PayrollDbClient,"query">;
@@ -30,14 +30,14 @@ export async function createPayrollDraftInTransaction(client:QueryClient,input:{
   const inserted=await client.query(
     `INSERT INTO public.payroll_runs (company_id, month, year, notes, status)
      VALUES ($1, $2, $3, $4, 'draft')
-     RETURNING id, company_id, month, year, status, posting_status, accounting_entry_id, payment_entry_id`,
+     RETURNING id, company_id, month, year, status, posting_status, approved_at, accounting_entry_id, payment_entry_id`,
     [companyId,month,year,notes?.trim()||null],
   );
   const row=inserted.rows[0];
   if(inserted.rowCount!==1||!row||!Number.isSafeInteger(Number(row.id))||Number(row.id)<1||
      Number(row.company_id)!==companyId||Number(row.year)!==year||Number(row.month)!==month||
      row.status!=="draft"||row.posting_status!=="pending"||
-     row.accounting_entry_id!==null||row.payment_entry_id!==null)
+     row.approved_at!==null||row.accounting_entry_id!==null||row.payment_entry_id!==null)
     throw Error("PAYROLL_DRAFT_READBACK_INVALID");
   return {kind:"created" as const,row};
 }
@@ -78,7 +78,7 @@ const rejected=(status:404|409,message:string)=>({kind:"rejected" as const,statu
  * the caller must rollback; the caller must never commit an exception.
  * Only payroll_items and prepared kasbon reservations are inserted. */
 export async function applyPayrollSetupInTransaction(client:QueryClient,input:{
-  companyId:number;runId:number;expectedDigest:string;
+  companyId:number;runId:number;expectedDigest:string;profile?:PayrollSetupProjectionProfile;
 }){
   const {companyId,runId,expectedDigest}=input;
   requireScope(companyId,runId);
@@ -93,7 +93,7 @@ export async function applyPayrollSetupInTransaction(client:QueryClient,input:{
     current.accounting_entry_id!==null||current.payment_entry_id!==null){
     return rejected(409,"Periode bukan Draft bersih.");
   }
-  const result=await loadEffectivePayrollSetupPreview((sql,args)=>client.query(sql,args),companyId,runId);
+  const result=await loadEffectivePayrollSetupPreview((sql,args)=>client.query(sql,args),companyId,runId,input.profile??"development");
   if(result.kind!=="ok")return rejected(409,"Periode Payroll berubah.");
   if(payrollSetupConfigurationDigest(result)!==expectedDigest){
     return rejected(409,"Konfigurasi berubah. Muat ulang pratinjau sebelum menerapkan.");
