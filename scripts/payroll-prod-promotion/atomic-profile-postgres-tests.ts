@@ -12,6 +12,13 @@
   {proname:'fn_block_unreviewed_correction_post',hash:'7297355e1f552eb93fc8d9a1e69c3f90'},
  ]);
  ok('PROD_ROLE three exact production journal guard definitions verified');
+ await admin.query(fs.readFileSync('__ROOT__/scripts/payroll-prod-promotion/prod-trigger-parity-fixture.sql','utf8'));
+ ok('PROD_ROLE all 17 observed production triggers and 15 function hashes verified');
+ const dependencySnapshot=async()=> (await admin.query(`SELECT
+  (SELECT jsonb_agg(to_jsonb(v) ORDER BY id) FROM public.vendor_invoices v) AS invoices,
+  (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM sport_center.sport_payments s) AS sports,
+  (SELECT jsonb_agg(to_jsonb(b) ORDER BY id) FROM public.company_bank_accounts b) AS accounts`)).rows[0];
+ const dependenciesBefore=await dependencySnapshot();
  const fixtureSql=fs.readFileSync('__ROOT__/scripts/payroll-prod-promotion/stage-settlement-role.sql','utf8');
  await admin.query(fixtureSql);
  const stagedIdentity=(await admin.query("SELECT rolcanlogin,rolinherit,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='bizportal_payroll_settlement_prod'")).rows[0];
@@ -42,6 +49,26 @@
  const readiness=await preflight.verifyProdPayrollSettlementRuntime(writer!);
  assert.deepEqual(readiness,{structuralChecksPassed:true,checkedTables:19,readOnly:true,runtimePostingTested:false,policySemanticsVerified:false});
  await unchanged();ok('PROD_PROFILE exact non-superuser and 19-table read-only ACL preflight');
+ // Existing PROD guard also rejects an unscoped reservation, including when
+ // invoked by the disposable admin. Do not disable it for fixture setup.
+ const reservationCheck=await admin.connect();
+ try{
+  await reservationCheck.query('BEGIN');
+  await reservationCheck.query("SELECT set_config('app.payroll_company_id','2',true)");
+  await assert.rejects(reservationCheck.query(`INSERT INTO payroll_kasbon_auto_reservations
+  (id,company_id,run_id,advance_id,payroll_item_id,employee_id,amount,balance_at_preparation,state,period)
+  VALUES(502,1,32,801,11,101,100000,500000,'prepared','2026-11-01')`),/PAYROLL_KASBON_COMPANY_SCOPE_MISMATCH/);
+  await reservationCheck.query('ROLLBACK');
+  ok('PROD_TRIGGER real kasbon reservation company guard rejects wrong scope');
+  await reservationCheck.query('BEGIN');
+  await reservationCheck.query("SELECT set_config('app.payroll_company_id','1',true)");
+  await assert.rejects(reservationCheck.query(`INSERT INTO payroll_kasbon_auto_reservations
+  (id,company_id,run_id,advance_id,payroll_item_id,employee_id,amount,balance_at_preparation,state,period)
+  VALUES(502,1,32,801,11,101,100000,500000,'prepared','2026-11-01')`),/PAYROLL_KASBON_ADVANCE_ALREADY_RESERVED/);
+  await reservationCheck.query('ROLLBACK');
+  ok('PROD_TRIGGER real kasbon guard refuses duplicate prepared advance');
+ }finally{reservationCheck.release();}
+ await unchanged();
  const limited=await writer!.connect();
  try{
   await limited.query('BEGIN');
@@ -104,6 +131,17 @@
   ok('PROD_ROLE actual production trigger denies posted journal checksum mutation');
  }finally{journalConnection.release();}
  assert.deepEqual(await state(),success);
+ const lineGuard=await admin.connect();
+ try{
+  await lineGuard.query('BEGIN');
+  await assert.rejects(lineGuard.query("UPDATE accounting_entry_lines SET debit=debit+1 WHERE entry_id=$1",[result.entryId]),/IMMUTABILITY_VIOLATION/);
+  await lineGuard.query('ROLLBACK');
+  ok('PROD_TRIGGER actual posted journal line mutation blocked');
+ }finally{lineGuard.release();}
+ await reset();
+ await admin.query('UPDATE financial_periods SET is_closed=true,override_allowed=false WHERE company_id=1 AND year=2026 AND month=11');
+ await assert.rejects(post(),/POSTING_PERIOD_CLOSED/);
+ await unchanged();ok('PROD_TRIGGER closed period denies accrual before any journal or kasbon change');
  await reset();await assert.rejects(post({...req,companyId:2}),/RUN_NOT_FOUND_IN_COMPANY/);await unchanged();
  ok('PROD_PROFILE cross-company denial');
  await reset();await assert.rejects(post({...req,expectedDigest:'b'.repeat(64)}),/APPROVAL_RECEIPT_MISMATCH/);await unchanged();
@@ -128,5 +166,7 @@
  assert.equal(concurrent.filter(x=>!x.reused).length,1);assert.equal(concurrent[0].entryId,concurrent[1].entryId);
  assert.equal((await state()).entries,1);assert.equal((await state()).payments,0);
  ok('PROD_PROFILE concurrent execution creates one journal');
+ assert.deepEqual(await dependencySnapshot(),dependenciesBefore);
+ ok('PROD_TRIGGER Sport Center, vendor invoice and bank-account dependency fixtures unchanged');
  console.log('PROD_ATOMIC_PROFILE_POSTGRES_PASS',passed,'LIVE_DATABASE_USED',false,'HTTP_SESSION_TESTED',false,'BANK_TRANSFER_SENT',false);
 }finally{if(writer)await writer.end();await admin.end();}
