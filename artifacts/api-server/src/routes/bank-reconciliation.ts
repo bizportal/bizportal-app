@@ -3261,10 +3261,9 @@ async function assertApprovalCandidateExists(
         where pi.id = $1
           and pr.company_id = $2
           and coalesce(pi.is_paid, false) = false
-          and (
-            lower(coalesce(pr.status, '')) in ('approved','posted','paid')
-            or lower(coalesce(pr.posting_status, '')) = 'posted'
-          )
+          and lower(coalesce(pr.status, '')) in ('approved','posted','paid')
+          and lower(coalesce(pr.posting_status, '')) = 'posted'
+          and pr.accounting_entry_id is not null
         limit 1
         for update of pi`,
       [candidateId, companyId],

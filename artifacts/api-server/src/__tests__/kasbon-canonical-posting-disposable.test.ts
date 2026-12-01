@@ -450,10 +450,30 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(1);
   });
 
-  it("rolls back stale approved payroll bank posting when accrual was not posted",async()=>{
+  it.each([
+    ["approved but accrual pending", "approved", "pending", null],
+    ["accrual posted without approved run", "draft", "posted", 688],
+    ["posted flag without linked accrual journal", "approved", "posted", null],
+  ])("rejects stale Payroll candidate at approval: %s",async(_reason,status,postingStatus,accountingEntryId)=>{
+    await seedDiscovery();
+    await db.query("INSERT INTO public.payroll_runs(id,company_id,month,year,status,posting_status,accounting_entry_id) VALUES(51,1,11,2026,$1,$2,$3)",[status,postingStatus,accountingEntryId]);
+    await db.query("INSERT INTO public.employees(id,company_id,first_name,last_name) VALUES(21,1,'Fixtureperson','Employee')");
+    await db.query("INSERT INTO public.payroll_items(id,run_id,employee_id,net_salary,is_paid) VALUES(52,51,21,500000,false)");
+    await db.query("UPDATE public.bank_mutations SET description='Gaji Fixtureperson November 2026' WHERE id=33");
+    await db.query("INSERT INTO public.bank_reconciliation_matches(mutation_id,candidate_type,candidate_id,candidate_source,status) VALUES(33,'payroll_item','52','public.payroll_items','candidate')");
+    const matchId=Number((await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].id);
+    await expect(approveNew(actor,matchId)).rejects.toMatchObject({code:"STALE_CANDIDATE"});
+    expect((await db.query("SELECT status,journal_entry_id FROM public.bank_mutations WHERE id=33")).rows[0]).toEqual({status:"unmatched",journal_entry_id:null});
+    expect((await db.query("SELECT status FROM public.bank_reconciliation_matches WHERE id=$1",[matchId])).rows[0].status).toBe("candidate");
+    expect((await db.query("SELECT count(*)::int n FROM public.accounting_entries WHERE source='bank_reconciliation' AND source_id=33")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT count(*)::int n FROM public.journal_sequences")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(0);
+  });
+
+  it("rolls back stale approved payroll bank posting when accrual becomes unposted after approval",async()=>{
     await seedDiscovery();
     await db.query(`
-      INSERT INTO public.payroll_runs VALUES(51,1,11,2026,'approved','pending',NULL);
+      INSERT INTO public.payroll_runs VALUES(51,1,11,2026,'approved','posted',688);
       INSERT INTO public.employees(id,company_id,first_name,last_name) VALUES(21,1,'Fixtureperson','Employee');
       INSERT INTO public.payroll_items(id,run_id,employee_id,net_salary,is_paid) VALUES(52,51,21,500000,false);
       UPDATE public.bank_mutations SET description='Gaji Fixtureperson November 2026' WHERE id=33;
@@ -464,6 +484,7 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
       VALUES(33,'payroll_item','52','public.payroll_items','candidate')`);
     const matchId=(await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].id;
     const approved=await approveNew(actor,matchId);
+    await db.query("UPDATE public.payroll_runs SET posting_status='pending',accounting_entry_id=NULL WHERE id=51");
     await expect(postNew(Number(approved.journal_entry_id),matchId)).rejects.toMatchObject({code:"PAYROLL_SOURCE_CHANGED"});
     expect((await db.query("SELECT status FROM public.bank_mutations WHERE id=33")).rows[0].status).toBe("approved_pending_posting");
     expect((await db.query("SELECT status FROM public.accounting_entries WHERE id=$1",[approved.journal_entry_id])).rows[0].status).toBe("draft");
@@ -489,6 +510,16 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     expect(await discover(33,"Gaji Fixtureperson November 2026")).toBe("matched");
     return Number((await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].id);
   }
+  it("signed-cookie HTTP blocks stale Payroll candidate before approving or creating a journal",async()=>{
+    const matchId=await seedSignedHttpPayroll();
+    await db.query("UPDATE public.payroll_runs SET posting_status='pending',accounting_entry_id=NULL WHERE id=51");
+    const response=await signedHttpPost("/api/bank-reconciliation/33/approve",{match_id:matchId});
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("STALE_CANDIDATE");
+    expect((await db.query("SELECT status,journal_entry_id FROM public.bank_mutations WHERE id=33")).rows[0]).toEqual({status:"matched",journal_entry_id:null});
+    expect((await db.query("SELECT count(*)::int n FROM public.accounting_entries WHERE source='bank_reconciliation' AND source_id=33")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(0);
+  });
   it("signed-cookie HTTP approves, posts and idempotently replays Payroll on disposable PostgreSQL",async()=>{
     const matchId=await seedSignedHttpPayroll();
     const approved=await signedHttpPost("/api/bank-reconciliation/33/approve",{match_id:matchId});
