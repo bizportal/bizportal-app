@@ -63,4 +63,17 @@ describe("DEV single approval control",()=>{
     expect((screen.getByRole("button",{name:"Setujui Satu Kali & Kunci Draft"}) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("accepts and labels an explicit Owner receipt without claiming a Super Admin approval",async()=>{
+    const onApproved=vi.fn(async()=>{});
+    vi.stubGlobal("fetch",vi.fn(async(_url:string,init?:RequestInit)=>({ok:true,json:async()=>init?.method==="POST"?
+      {companyId:1,runId:8,status:"reviewed",oneSuperAdminApproval:false,oneAuthorizedPayrollApproval:true,approvedActorRole:"owner",
+       readyForPayment:false,accountingPosted:false,paid:false}:verified})));
+    vi.stubGlobal("confirm",vi.fn(()=>true));
+    render(<PayrollDevApprovalPanel {...props} onApproved={onApproved}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Periksa Sebelum Disetujui"}));
+    fireEvent.change(await screen.findByRole("textbox",{name:"Catatan Persetujuan Super Admin Payroll"}),{target:{value:"Synthetic Owner approval note"}});
+    fireEvent.click(screen.getByRole("button",{name:"Setujui Satu Kali & Kunci Draft"}));
+    expect(await screen.findByText("Satu persetujuan Owner tercatat. Belum ada pembayaran atau jurnal.")).toBeTruthy();
+    expect(onApproved).toHaveBeenCalledTimes(1);
+  });
 });
