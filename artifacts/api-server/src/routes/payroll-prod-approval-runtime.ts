@@ -23,34 +23,27 @@ export function getReadyProdPayrollApprovalRuntime():Binding|null {
  return current && installed?.key===current ? installed : null;
 }
 
-/** The existing PROD login has exactly one SET-only membership, and the
- * capability role is NOLOGIN and non-privileged. Check both identities
- * after the transaction-local role switch, never use a shared pool. */
+/** Only the new direct approval-only identity may acquire the draft lock.
+ * The existing setup/draft role has broader mutation rights and is untouched. */
 export async function setProdApprovalScope(client:PayrollDbClient,companyId:number):Promise<void>{
  if(companyId!==PROD_PAYROLL_COMPANY_ID)throw Error("PAYROLL_PROD_APPROVAL_SCOPE_REJECTED");
- await client.query("SET LOCAL ROLE bizportal_payroll_prod");
  await client.query("SELECT set_config('app.payroll_company_id',$1,true)",[String(companyId)]);
  const result=await client.query(`SELECT current_user AS actor,session_user AS login,
  current_setting('app.payroll_company_id',true) AS company,
- (SELECT count(*)::int FROM pg_roles r WHERE r.rolname IN ('bizportal_payroll_prod','bizportal_payroll_prod_login')
-   AND NOT r.rolsuper AND NOT r.rolinherit AND NOT r.rolbypassrls AND NOT r.rolcreatedb
-   AND NOT r.rolcreaterole AND NOT r.rolreplication
-   AND r.rolcanlogin=(r.rolname='bizportal_payroll_prod_login')) AS roles,
+ (SELECT count(*)::int FROM pg_roles r WHERE r.rolname='bizportal_payroll_approver_prod'
+   AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolinherit AND NOT r.rolbypassrls
+   AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication) AS roles,
  (SELECT count(*)::int FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member
-   WHERE r.rolname IN ('bizportal_payroll_prod','bizportal_payroll_prod_login')) AS memberships,
- EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member JOIN pg_roles p ON p.oid=m.roleid
-   WHERE r.rolname='bizportal_payroll_prod_login' AND p.rolname='bizportal_payroll_prod'
-   AND m.set_option AND NOT m.inherit_option AND NOT m.admin_option) AS set_only`);
+   WHERE r.rolname='bizportal_payroll_approver_prod') AS memberships`);
  const row=result.rows[0];
- if(result.rows.length!==1 || row?.actor!=="bizportal_payroll_prod" ||
-    row.login!=="bizportal_payroll_prod_login" || row.company!==String(companyId) ||
-    row.roles!==2 || row.memberships!==1 || row.set_only!==true)
+ if(result.rows.length!==1 || row?.actor!=="bizportal_payroll_approver_prod" ||
+    row.login!==row.actor || row.company!==String(companyId) ||
+    row.roles!==1 || row.memberships!==0)
    throw Error("PAYROLL_PROD_APPROVAL_IDENTITY_REJECTED");
 }
 
-/** Existing draft capability has documented INSERT privileges for draft
- * construction. Approval must not broaden those grants or gain financial
- * writes. The approver can update only status, approved_at and notes. */
+/** The direct approver may update exactly the three receipt fields. No
+ * INSERT, DELETE, payment, journal, setup, or broad UPDATE capabilities. */
 export async function verifyProdApprovalAcl(client:PayrollDbClient):Promise<void>{
  const result=await client.query(`SELECT
   (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -62,8 +55,7 @@ export async function verifyProdApprovalAcl(client:PayrollDbClient):Promise<void
    WHERE n.nspname='public' AND c.relkind IN ('r','p','v','f')
     AND (has_table_privilege(current_user,c.oid,'UPDATE') OR has_table_privilege(current_user,c.oid,'DELETE')
     OR has_table_privilege(current_user,c.oid,'TRUNCATE')
-    OR (c.relname NOT IN ('payroll_runs','payroll_items','payroll_kasbon_auto_reservations')
-      AND (has_any_column_privilege(current_user,c.oid,'INSERT') OR has_any_column_privilege(current_user,c.oid,'UPDATE')))
+    OR has_any_column_privilege(current_user,c.oid,'INSERT')
     OR EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
       AND NOT (c.relname='payroll_runs' AND a.attname IN ('status','approved_at','notes'))
       AND has_column_privilege(current_user,c.oid,a.attnum,'UPDATE')))) AS excessive,
