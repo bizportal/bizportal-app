@@ -55,7 +55,8 @@ const report=level=>console.error(JSON.stringify({code:'PAYROLL_NATIVE_DIAGNOSTI
 export const logger=Object.freeze({info:()=>report('info'),warn:()=>report('warn'),error:()=>report('error')});
 `;
 
-export async function buildNativePayrollArtifact(legacyRoot){
+export async function buildNativePayrollArtifact(legacyRoot,profile='development'){
+ if(!['development','production'].includes(profile))throw Error('NATIVE_PROFILE_REJECTED');
  if(!legacyRoot||!path.isAbsolute(legacyRoot))throw Error('EXPLICIT_LEGACY_SOURCE_REQUIRED');
  const stage=fs.mkdtempSync(path.join(os.tmpdir(),'payroll-runtime-native-'));
  const sourceHashes={...contract.sourceSha256,...contract.dependencySha256};
@@ -81,6 +82,11 @@ import {eq,sql} from 'drizzle-orm'; import {createHash} from 'node:crypto';
 import {validateMultiCurrencyBalance} from 'payroll:currency';
 import {db,logger,applyAccountingEnumPatches} from 'payroll:boundaries';
 type DbClient=any;\n${nativeFunctions}`;
+  // Preserve DEV bytes exactly. A separately pinned PROD artifact has its
+  // own environment gate and cannot be invoked through the DEV flags.
+  const activationGate=profile==='development'
+   ? "if(process.env.APP_ENV!=='development'||process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED!=='true')throw Error('PAYROLL_NATIVE_DEV_DISABLED');"
+   : "if(process.env.APP_ENV!=='production'||process.env.PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED!=='true'||process.env.PAYROLL_PROD_ATOMIC_POSTING_ENABLED!=='true'||process.env.PAYROLL_DEV_ATOMIC_ROUTE_MOUNT_ENABLED==='true'||process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED==='true')throw Error('PAYROLL_NATIVE_PROD_DISABLED');";
   const entry=`import {sql} from 'drizzle-orm'; import {db,postEntry} from 'payroll:boundaries';
 import {postEntryWithClient} from 'payroll:accounting';
 import {AccountingConfigError} from 'payroll:errors';
@@ -89,7 +95,7 @@ const native={${method.version},${method.method}};
 export const nativeArtifactContract='payroll-native-accrual-artifact-v1';
 export const PayrollJournalService=Object.freeze({transactionalAccrualVersion:native.transactionalAccrualVersion,
  async postAccrualJournal(mapping:any,params:any,client:any){
-  if(process.env.APP_ENV!=='development'||process.env.PAYROLL_DEV_ATOMIC_POSTING_ENABLED!=='true')throw Error('PAYROLL_NATIVE_DEV_DISABLED');
+  ${activationGate}
   if(!client||client===db||['execute','select','insert','update'].some(k=>typeof client[k]!=='function'))throw Error('PAYROLL_NATIVE_EXPLICIT_TRANSACTION_REQUIRED');
   return native.postAccrualJournal(mapping,params,client);
  }});`;
@@ -129,15 +135,15 @@ export const PayrollJournalService=Object.freeze({transactionalAccrualVersion:na
    generatedAdapterSha256:sha(entry+accountingModule+boundaries),
    lockfileSha256:sha(read(root+'/pnpm-lock.yaml')),builderSha256:sha(read(fileURLToPath(import.meta.url))),esbuildVersion,typescriptVersion:ts.version,
    imports:output.imports,exports:output.exports,canonicalInputs,
-   financialBodies:'verbatim-AST-slices-of-pinned-patched-source',globalCapabilities:'throw-only',
+   financialBodies:'verbatim-AST-slices-of-pinned-patched-source',globalCapabilities:'throw-only',profile,
    liveDatabaseUsed:false,productionActivated:false};
   return {bytes,manifest};
  } finally {fs.rmSync(stage,{recursive:true,force:true});}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const [legacy,output]=process.argv.slice(2);
+ const [legacy,output,profile='development']=process.argv.slice(2);
  if(!output||!path.isAbsolute(output))throw Error('EXPLICIT_OUTPUT_DIRECTORY_REQUIRED');
- const {bytes,manifest}=await buildNativePayrollArtifact(legacy);
+ const {bytes,manifest}=await buildNativePayrollArtifact(legacy,profile);
  fs.mkdirSync(output,{recursive:true,mode:0o700});
  fs.writeFileSync(path.join(output,'native-accrual.mjs'),bytes,{flag:'wx',mode:0o600});
  fs.writeFileSync(path.join(output,'native-accrual.manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o600});
