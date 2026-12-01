@@ -4230,6 +4230,13 @@ export async function postBankMutationCanonical(
                 paid_by=coalesce(paid_by,$2)
           where id=$1
             and coalesce(is_paid,false)=false
+            and exists (
+              select 1 from public.payroll_runs pr
+               where pr.id=public.payroll_items.run_id
+                 and lower(coalesce(pr.status,'')) in ('approved','posted','paid')
+                 and lower(coalesce(pr.posting_status,''))='posted'
+                 and pr.accounting_entry_id is not null
+            )
           returning id,net_salary::text`,
         [selected.candidate_id, actor.email],
       );

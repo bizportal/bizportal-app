@@ -389,6 +389,27 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(1);
   });
 
+  it("rolls back stale approved payroll bank posting when accrual was not posted",async()=>{
+    await seedDiscovery();
+    await db.query(`
+      INSERT INTO public.payroll_runs VALUES(51,1,11,2026,'approved','pending',NULL);
+      INSERT INTO public.employees(id,company_id,first_name,last_name) VALUES(21,1,'Fixtureperson','Employee');
+      INSERT INTO public.payroll_items(id,run_id,employee_id,net_salary,is_paid) VALUES(52,51,21,500000,false);
+      UPDATE public.bank_mutations SET description='Gaji Fixtureperson November 2026' WHERE id=33;
+      UPDATE public.accounting_settings SET salary_payable_account_id=101 WHERE company_id=1;
+    `);
+    // A stale match can exist after the run status changes; discovery guards alone are insufficient.
+    await db.query(`INSERT INTO public.bank_reconciliation_matches(mutation_id,candidate_type,candidate_id,candidate_source,status)
+      VALUES(33,'payroll_item','52','public.payroll_items','candidate')`);
+    const matchId=(await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33")).rows[0].id;
+    const approved=await approveNew(actor,matchId);
+    await expect(postNew(Number(approved.journal_entry_id),matchId)).rejects.toMatchObject({code:"PAYROLL_SOURCE_CHANGED"});
+    expect((await db.query("SELECT status FROM public.bank_mutations WHERE id=33")).rows[0].status).toBe("approved_pending_posting");
+    expect((await db.query("SELECT status FROM public.accounting_entries WHERE id=$1",[approved.journal_entry_id])).rows[0].status).toBe("draft");
+    expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(false);
+    expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(0);
+  });
+
   // The next stage reuses the original Payroll source loader + effective-dated
   // salary overlay, not a second calculation engine. No payroll writers.
   async function seedPayrollPlan(){
