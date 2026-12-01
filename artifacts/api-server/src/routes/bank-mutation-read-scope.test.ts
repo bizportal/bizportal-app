@@ -73,10 +73,10 @@ describe("bank mutation read authorization", () => {
     }
   });
 
-  it("compares canonical QRIS settlement bigint IDs to text candidate IDs safely", () => {
+  it("compares QRIS settlement IDs using their integer database types", () => {
     const src = readFileSync(resolve(process.cwd(), "src/routes/bank-reconciliation.ts"), "utf8");
-    expect(src).not.toContain("settlement_batch.id = settlement_match.candidate_id");
-    expect(src.split("settlement_batch.id::text = settlement_match.candidate_id").length - 1).toBe(2);
+    expect(src.split("settlement_batch.id = settlement_match.candidate_id").length - 1).toBe(2);
+    expect(src).not.toContain("settlement_batch.id::text = settlement_match.candidate_id");
     expect(src).toContain("rule_match.candidate_id = rule.id::text");
   });
 
