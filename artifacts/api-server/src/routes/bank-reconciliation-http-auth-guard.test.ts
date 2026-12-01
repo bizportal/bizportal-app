@@ -53,7 +53,8 @@ describe("bank reconciliation real HTTP router unauthorized mutation guard", () 
     calls.role = "super_admin";
     const response = await fetch(`${base}/api/bank-reconciliation/not-an-id/post`, { method: "POST" });
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toBeTruthy();
+    const body = await response.json() as { error?: string };
+    expect(body.error).toBeTruthy();
     expect(calls.connections).toBe(0);
   });
   for (const action of ["approve", "post", "unmatch"]) {
