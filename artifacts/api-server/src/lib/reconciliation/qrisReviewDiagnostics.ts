@@ -591,7 +591,11 @@ async function synthesizeLiveReviewDiagnostics(
     // strict expected-date cohort is incomplete, inspect fresh payment evidence
     // from the preceding three calendar days and surface an exact-net booking
     // cohort for reviewer diagnosis.
-    if (!exactSameDate) {
+    // Never fill an incomplete date-matched cohort with a payment from another
+    // expected settlement day merely to manufacture an exact bank net amount.
+    // The paid-window fallback is diagnostic-only and applies only when there
+    // is no same-date source payment at all (for genuine date-shift scenarios).
+    if (!exactSameDate && sameDatePayments.length === 0) {
       const paidWindowPayments = payments.filter((payment) => {
         if (payment.company_id !== mutation.company_id) return false;
         if (reservedPaymentIds.has(payment.id)) return false;
