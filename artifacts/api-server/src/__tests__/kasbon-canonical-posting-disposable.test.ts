@@ -367,11 +367,11 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
         VALUES(33,'unmatched',1,'OUT',500000,'2026-11-28','Kasbon Fixtureperson','301','unmatched');
     `);
   }
-  async function discover(id=33,description="Kasbon Fixtureperson"){
+  async function discover(id=33,description="Kasbon Fixtureperson",date="2026-11-28",amount="500000"){
     const client=await db.connect();
     try{
       await client.query("BEGIN");
-      const result=await match(client,{id,amount:"500000",direction:"OUT",transaction_date:"2026-11-28",
+      const result=await match(client,{id,amount,direction:"OUT",transaction_date:date,
         description,normalized_description:null,provider_order_id:null,company_id:1,status:"unmatched",
         bank_account_id:"301",bank_reference:null,provider_name:null,uploaded_proof_url:null,review_code:null},actor);
       await client.query("COMMIT");
@@ -525,6 +525,50 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     await db.query("UPDATE public.users SET is_active=true WHERE id='qa-owner'");
     expect((await signedHttpPost("/api/bank-reconciliation/invalid/post")).status).toBe(400);
     expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(false);
+  });
+
+  // July 2026 is the latest company-1 bank OUT month available in DEV.
+  // The real July 15 tax mutation amount/date are reused only as synthetic
+  // fixtures. Original mutation #145 is never updated or treated as salary.
+  async function seedJulyHistoricAmountForDisposablePayroll(description:string){
+    await seedDiscovery();
+    await db.query(`
+      INSERT INTO public.payroll_runs(id,company_id,month,year,status,posting_status,accounting_entry_id)
+        VALUES(51,1,7,2026,'approved','posted',688);
+      INSERT INTO public.employees(id,company_id,first_name,last_name)
+        VALUES(21,1,'Fixtureperson','Employee');
+      INSERT INTO public.payroll_items(id,run_id,employee_id,net_salary,is_paid)
+        VALUES(52,51,21,3457876,false);
+      UPDATE public.accounting_settings SET salary_payable_account_id=101 WHERE company_id=1;
+    `);
+    await db.query(
+      "UPDATE public.bank_mutations SET amount=3457876,transaction_date='2026-07-15',description=$1,mutation_key='ci-july-historic-rehearsal' WHERE id=33",
+      [description],
+    );
+  }
+  it("July historical tax memo is NOT reclassified as Payroll even with same amount and name",async()=>{
+    const text="Bayar pajak Fixtureperson clearing fee Juli 2026";
+    await seedJulyHistoricAmountForDisposablePayroll(text);
+    expect(await discover(33,text,"2026-07-15","3457876")).toBe("unmatched");
+    expect((await db.query("SELECT count(*)::int n FROM public.bank_reconciliation_matches WHERE mutation_id=33 AND candidate_type='payroll_item'")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(false);
+    expect((await db.query("SELECT count(*)::int n FROM public.salary_payments")).rows[0].n).toBe(0);
+  });
+  it("July historic amount/date with clearly SYNTHETIC salary memo posts once through signed HTTP",async()=>{
+    const text="Gaji Fixtureperson Juli 2026 SYNTHETIC QA ONLY";
+    await seedJulyHistoricAmountForDisposablePayroll(text);
+    expect(await discover(33,text,"2026-07-15","3457876")).toBe("matched");
+    const matchId=Number((await db.query("SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=33 AND candidate_type='payroll_item'")).rows[0].id);
+    const approval=await signedHttpPost("/api/bank-reconciliation/33/approve",{match_id:matchId});
+    expect(approval.status).toBe(200);
+    expect(approval.body.status).toBe("approved_pending_posting");
+    const posted=await signedHttpPost("/api/bank-reconciliation/33/post");
+    expect(posted.status).toBe(200);
+    expect(posted.body).toMatchObject({status:"posted",idempotent:false});
+    const replay=await signedHttpPost("/api/bank-reconciliation/33/post");
+    expect(replay.body).toMatchObject({status:"posted",idempotent:true});
+    expect((await db.query("SELECT payroll_item_id,amount::text FROM public.salary_payments")).rows).toEqual([{payroll_item_id:52,amount:"3457876"}]);
+    expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(true);
   });
 
   // The next stage reuses the original Payroll source loader + effective-dated
