@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { PROD_SETTLEMENT_ROLE, readProdSettlementConfig } from "./payroll-prod-settlement-config";
 import { PayrollStartupDiagnosticError, payrollStartupReason, type PayrollStartupStage } from "./payroll-startup-diagnostic";
 
 /** Server-only, read-only structural gate. Does not acquire credentials, use
@@ -31,6 +32,12 @@ export const PAYROLL_SETTLEMENT_TABLES = [
   { table: "accounting_settings", update: ["id"], denyUpdate: ["salary_expense_account_id", "allowance_expense_account_id", "salary_payable_account_id", "tax_payable_account_id", "bpjs_payable_account_id"] },
   { table: "payroll_cash_advance_allocations" },
   { table: "cash_advance_installment_schedules" },
+] as const;
+
+const PROD_SETTLEMENT_TABLES = [
+  ...PAYROLL_SETTLEMENT_TABLES,
+  { table: "payroll_coa_mappings", update: ["id"],
+    denyUpdate: ["company_id", "component", "account_id", "created_by", "updated_by"] },
 ] as const;
 
 // OIDs and attribute numbers avoid calling privilege functions with nonexistent
@@ -83,6 +90,18 @@ const fail = (): never => { throw Error("PAYROLL_RUNTIME_PREFLIGHT_REJECTED"); }
 
 export async function verifyPayrollSettlementRuntime(pool: Pick<Pool, "connect">) {
   if (process.env.APP_ENV !== "development") throw Error("PAYROLL_RUNTIME_PREFLIGHT_DEV_ONLY");
+  return verifyRuntime(pool, false);
+}
+
+/** Staged PROD structural profile. No secret lookup, writer, DDL or grants. */
+export async function verifyProdPayrollSettlementRuntime(pool: Pick<Pool, "connect">) {
+  if (!readProdSettlementConfig(process.env)) throw Error("PAYROLL_RUNTIME_PREFLIGHT_PROD_DISABLED");
+  return verifyRuntime(pool, true);
+}
+
+async function verifyRuntime(pool: Pick<Pool, "connect">, production: boolean) {
+  const role = production ? PROD_SETTLEMENT_ROLE : PAYROLL_SETTLEMENT_ROLE;
+  const tables = production ? PROD_SETTLEMENT_TABLES : PAYROLL_SETTLEMENT_TABLES;
   let client: PoolClient;
   try { client = await pool.connect(); }
   catch (error) { throw new PayrollStartupDiagnosticError("PAYROLL_RUNTIME_PREFLIGHT_REJECTED", "db_connect", payrollStartupReason(error)); }
@@ -105,14 +124,30 @@ export async function verifyPayrollSettlementRuntime(pool: Pick<Pool, "connect">
          has_table_privilege(r.oid,c.oid,'DELETE') OR has_table_privilege(r.oid,c.oid,'TRUNCATE'))) AS payout_write
       FROM pg_roles r WHERE r.rolname=current_user`);
     const identity = identities.rows[0];
-    if (identities.rows.length !== 1 || !identity || identity.actor !== PAYROLL_SETTLEMENT_ROLE ||
+    if (identities.rows.length !== 1 || !identity || identity.actor !== role ||
         identity.login !== identity.actor || identity.rolcanlogin !== true || identity.read_only !== "on" ||
         identity.isolation !== "repeatable read" ||
         [identity.rolsuper,identity.rolbypassrls,identity.rolcreaterole,identity.rolcreatedb,
          identity.rolreplication,identity.schema_create,identity.alternate_role,identity.payout_write].some(v => v !== false)) fail();
     stage = "db_catalog";
-    const checks = await client.query<Check>(PAYROLL_SETTLEMENT_CATALOG_SQL, [JSON.stringify(PAYROLL_SETTLEMENT_TABLES.map(t => {
-      if(process.env.PAYROLL_DEV_LEGACY_INSTALLMENT_LINK_ENABLED !== "true") return t;
+    if (production) {
+      const boundary = await client.query<{name:string; present:boolean; writable:boolean}>(`
+        SELECT x.name,c.oid IS NOT NULL AS present,
+          COALESCE(has_table_privilege(current_user,c.oid,'INSERT'),false)
+          OR COALESCE(has_any_column_privilege(current_user,c.oid,'INSERT'),false)
+          OR COALESCE(has_table_privilege(current_user,c.oid,'UPDATE'),false)
+          OR COALESCE(has_any_column_privilege(current_user,c.oid,'UPDATE'),false)
+          OR COALESCE(has_table_privilege(current_user,c.oid,'DELETE'),false)
+          OR COALESCE(has_table_privilege(current_user,c.oid,'TRUNCATE'),false) AS writable
+        FROM unnest(ARRAY['salary_payments','bank_mutations','bank_reconciliation_matches']) x(name)
+        LEFT JOIN pg_class c ON c.oid=to_regclass('public.'||x.name)`);
+      const expected = new Set(["salary_payments","bank_mutations","bank_reconciliation_matches"]);
+      if (boundary.rows.length !== expected.size ||
+          new Set(boundary.rows.map(r => r.name)).size !== expected.size ||
+          boundary.rows.some(r => !expected.has(r.name) || r.present !== true || r.writable !== false)) fail();
+    }
+    const checks = await client.query<Check>(PAYROLL_SETTLEMENT_CATALOG_SQL, [JSON.stringify(tables.map(t => {
+      if(production || process.env.PAYROLL_DEV_LEGACY_INSTALLMENT_LINK_ENABLED !== "true") return t;
       if(t.table === "payroll_cash_advance_allocations") return {...t,update:["id"],
         denyUpdate:["payroll_item_id","cash_advance_id","installment_schedule_id","amount","created_at"]};
       if(t.table === "cash_advance_installment_schedules") return {...t,
@@ -120,7 +155,7 @@ export async function verifyPayrollSettlementRuntime(pool: Pick<Pool, "connect">
         denyUpdate:["id","company_id","advance_id","installment_number","due_date","amount","notes","created_at"]};
       return t;
     }))]);
-    const expected = new Set<string>(PAYROLL_SETTLEMENT_TABLES.map(t => t.table));
+    const expected = new Set<string>(tables.map(t => t.table));
     if (checks.rows.length !== expected.size || new Set(checks.rows.map(r => r.name)).size !== expected.size) fail();
     for (const r of checks.rows) {
       if (!expected.has(r.name) || [r.table_present,r.rls_enabled,r.can_select,r.insert_columns,r.update_columns,
