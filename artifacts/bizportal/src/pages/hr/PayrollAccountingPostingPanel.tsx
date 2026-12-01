@@ -67,7 +67,7 @@ export function PayrollAccountingPostingPanel({companyId,runId,canPostAccounting
   }
   return <section className="space-y-3 rounded-lg border p-3 text-sm" aria-label="Posting jurnal akrual Payroll">
     <h3 className="font-semibold">Jurnal akrual Payroll</h3>
-    <p className="text-xs text-muted-foreground">Hanya untuk snapshot yang cocok dengan satu persetujuan Super Admin. Posting jurnal tidak mentransfer dana dan tidak menandai gaji dibayar.</p>
+    <p className="text-xs text-muted-foreground">Hanya untuk snapshot yang cocok dengan satu persetujuan Owner/Super Admin yang ditetapkan. Posting jurnal tidak mentransfer dana dan tidak menandai gaji dibayar.</p>
     <Button variant="outline" disabled={busy||confirmed} onClick={()=>void load()}>Periksa snapshot yang disetujui</Button>
     {error&&<p role="alert" className="text-red-600">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
