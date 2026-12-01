@@ -4,6 +4,7 @@ import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview"
 import { createPayrollAtomicAccountingRouter, payrollAtomicAccountingReady } from "./payroll-accounting-http";
 import { createProdPayrollAtomicAccountingRouter, prodPayrollAccountingReady } from "./payroll-prod-accounting-http";
 import { createProdPayrollApprovalRouter, prodPayrollApprovalReady } from "./payroll-prod-approval-mount";
+import {createProdPayrollDraftRouter,prodPayrollDraftReady,prodPayrollDraftActorAllowed} from "./payroll-prod-draft-http";
 import { isProdPayrollOtpSession, isPinnedProdPayrollAuthority, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
 import { createPayrollFinancialPeriodRouter } from "./payroll-financial-period-http";
 import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope, payrollDedicatedEnabled } from "./payroll-db";
@@ -17,7 +18,8 @@ import {registerPayrollLegacySalaryComparisonRoutes} from "./payroll-legacy-sala
 import {registerPayrollBulkSetupRoutes} from "./payroll-bulk-setup";
 import { registerPayrollAttendanceRoutes } from "./payroll-attendance";
 import { registerDevPayrollApproval, canReviewDevPayrollApproval } from "./payroll-dev-approval-mount";
-import { readPayrollSuperAdminApprovalReceipt } from "./payroll-super-admin-approval-receipt";
+import { readPayrollSuperAdminApprovalReceipt, PAYROLL_SUPER_ADMIN_APPROVAL_MARKER } from "./payroll-super-admin-approval-receipt";
+import { createPayrollDraftInTransaction } from "./payroll-draft-core";
 import { getDevSession, getProductionSession, getProductionUser, isDevelopmentEnvironment, isSignedOtpDevEnabled, type DevAuthUser } from "./dev-auth";
 
 /**
@@ -82,6 +84,7 @@ function serializeRun(row: Record<string, unknown>) {
 router.use(createPayrollAtomicAccountingRouter());
 router.use(createProdPayrollAtomicAccountingRouter());
 router.use(createProdPayrollApprovalRouter());
+router.use(createProdPayrollDraftRouter());
 router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
 registerPayrollAttendanceRoutes(router);
@@ -160,20 +163,22 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
 // Approval preview is DEV-only; approval itself is separately gated on the
 // selected run. Calculation, salary disbursement and posting remain closed.
 router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
+  const prodDraft=req.payrollProdOtpVerified===true&&prodPayrollDraftActorAllowed(req.payrollActor)&&prodPayrollDraftReady();
   res.json({
     companyId: req.payrollCompanyId,
-    canCreateDraft: isDevelopmentEnvironment()
+    canCreateDraft: prodDraft||(isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_DRAFT_ENABLED === "true"
-      && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
+      && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")),
+    ...(prodDraft?{draftEnvironment:"production"}:{}),
     // The legacy master-salary import is retired even if its old flag is set.
     canGenerate: false,
     canEditItems: isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_ITEM_EDIT_ENABLED === "true"
       && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
-    canPreviewSetup: canPreviewEffectiveSetup(req.payrollActor?.role),
+    canPreviewSetup: prodDraft||canPreviewEffectiveSetup(req.payrollActor?.role),
     canReviewComponents: canReviewDevPayrollComponents(req.payrollActor?.role),
     canEditComponents: canWriteDevPayrollComponents(req.payrollActor?.role),
-    previewSetupStatus: payrollPreviewAvailability(req.payrollActor?.role),
+    previewSetupStatus: prodDraft?"ready":payrollPreviewAvailability(req.payrollActor?.role),
     canPreview: isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_CALC_PREVIEW_ENABLED === "true"
       && ["owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")
@@ -210,7 +215,7 @@ router.post("/payroll/runs", async (req: PayrollRequest, res): Promise<void> => 
   }
   const { month, year, notes } = req.body ?? {};
   if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2020 || year > 2100
-    || (notes !== undefined && (typeof notes !== "string" || notes.length > 500))) {
+    || (notes !== undefined && (typeof notes !== "string" || notes.length > 500 || notes.includes(PAYROLL_SUPER_ADMIN_APPROVAL_MARKER)))) {
     res.status(400).json({ message: "Bulan, tahun, atau catatan tidak valid." });
     return;
   }
@@ -222,26 +227,15 @@ router.post("/payroll/runs", async (req: PayrollRequest, res): Promise<void> => 
       await client.query("BEGIN");
       activeTransaction = true;
       await setPayrollCompanyScope(client, companyId);
-      await client.query("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [companyId, year * 100 + month]);
-      const existing = await client.query(
-        "SELECT id FROM public.payroll_runs WHERE company_id = $1 AND month = $2 AND year = $3 LIMIT 1",
-        [companyId, month, year],
-      );
-      if (existing.rowCount) {
+      const created=await createPayrollDraftInTransaction(client,{companyId,month,year,notes});
+      if(created.kind==="exists"){
         await client.query("ROLLBACK");
-        activeTransaction = false;
-        res.status(409).json({ message: "Periode payroll perusahaan ini sudah ada." });
-        return;
+        activeTransaction=false;
+        res.status(409).json({ message: "Periode payroll perusahaan ini sudah ada." });return;
       }
-      const inserted = await client.query(
-        `INSERT INTO public.payroll_runs (company_id, month, year, notes, status)
-         VALUES ($1, $2, $3, $4, 'draft')
-         RETURNING id, company_id, month, year, status, posting_status, accounting_entry_id, payment_entry_id`,
-        [companyId, month, year, notes?.trim() || null],
-      );
       await client.query("COMMIT");
       activeTransaction = false;
-      res.status(201).json({ run: serializeRun(inserted.rows[0]) });
+      res.status(201).json({ run: serializeRun(created.row) });
     } catch (error) {
       if (activeTransaction) {
         try { await client.query("ROLLBACK"); } catch (rollbackError) {
