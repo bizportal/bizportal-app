@@ -597,6 +597,105 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
     expect((await db.query("SELECT is_paid FROM public.payroll_items WHERE id=52")).rows[0].is_paid).toBe(false);
   });
 
+  // Snapshot of the 18 net payroll amounts on DEV run #8, Dec 2, 2026.
+  // These are PARAMETERS ONLY. Fixture people, bank debits, journals and
+  // settlement rows are created solely in the disposable 127.0.0.1 PG.
+  // Never infer a real bank transfer or mark DEV Payroll #8 paid from this test.
+  it("signed HTTP reconciles all 18 Payroll #8 net amounts once, totaling Rp64,080,000 in disposable PG",async()=>{
+    const netAmounts=[
+      4200000,5020000,6000000,4200000,5000000,1100000,
+      2000000,1000000,5500000,4200000,1900000,1900000,
+      4000000,5110000,4200000,3000000,4500000,1250000,
+    ] as const;
+    expect(netAmounts).toHaveLength(18);
+    expect(netAmounts.reduce((total,amount)=>total+amount,0)).toBe(64080000);
+    await seedDiscovery();
+    await db.query(
+      "INSERT INTO public.payroll_runs(id,company_id,month,year,status,posting_status,accounting_entry_id) VALUES(51,1,11,2026,'approved','posted',688)",
+    );
+    await db.query("UPDATE public.accounting_settings SET salary_payable_account_id=101 WHERE company_id=1");
+    let firstMutation:{id:number;name:string;amount:number}|null=null;
+    const journalIds:number[]=[];
+    for (const [index,amount] of netAmounts.entries()){
+      const employeeId=101+index;
+      const itemId=201+index;
+      const mutationId=401+index;
+      const name="FixtureWorker"+String(index+1).padStart(2,"0");
+      const description="Gaji "+name+" November 2026";
+      if(index===0)firstMutation={id:mutationId,name,amount};
+      await db.query(
+        "INSERT INTO public.employees(id,company_id,first_name,last_name) VALUES($1,1,$2,'Employee')",
+        [employeeId,name],
+      );
+      await db.query(
+        "INSERT INTO public.payroll_items(id,run_id,employee_id,net_salary,is_paid) VALUES($1,51,$2,$3,false)",
+        [itemId,employeeId,amount],
+      );
+      await db.query(
+        "INSERT INTO public.bank_mutations(id,status,company_id,direction,amount,transaction_date,description,bank_account_id,reconciliation_status) VALUES($1,'unmatched',1,'OUT',$2,'2026-12-01',$3,'301','unmatched')",
+        [mutationId,amount,description],
+      );
+      const discovered=await discover(mutationId,description,"2026-12-01",String(amount));
+      expect(discovered).toBe("matched");
+      const matches=(await db.query(
+        "SELECT id,candidate_type,candidate_id,candidate_source,status FROM public.bank_reconciliation_matches WHERE mutation_id=$1",
+        [mutationId],
+      )).rows;
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toMatchObject({
+        candidate_type:"payroll_item",
+        candidate_id:String(itemId),
+        candidate_source:"public.payroll_items",
+        status:"candidate",
+      });
+      const approved=await signedHttpPost(
+        "/api/bank-reconciliation/"+mutationId+"/approve",{match_id:matches[0].id},
+      );
+      expect(approved.status).toBe(200);
+      expect(approved.body.status).toBe("approved_pending_posting");
+      const entryId=Number(approved.body.journal_entry_id);
+      expect(Number.isSafeInteger(entryId)&&entryId>0).toBe(true);
+      journalIds.push(entryId);
+      const posted=await signedHttpPost("/api/bank-reconciliation/"+mutationId+"/post");
+      expect(posted).toMatchObject({status:200,body:{status:"posted",idempotent:false}});
+      const replay=await signedHttpPost("/api/bank-reconciliation/"+mutationId+"/post");
+      expect(replay).toMatchObject({status:200,body:{status:"posted",idempotent:true}});
+    }
+    expect(new Set(journalIds).size).toBe(18);
+    const run=(await db.query(
+      "SELECT status,posting_status,accounting_entry_id FROM public.payroll_runs WHERE id=51",
+    )).rows[0];
+    expect(run).toEqual({status:"approved",posting_status:"posted",accounting_entry_id:688});
+    const salary=(await db.query(
+      "SELECT COUNT(*)::int AS paid,COALESCE(SUM(net_salary),0)::text AS total FROM public.payroll_items WHERE run_id=51 AND is_paid=true",
+    )).rows[0];
+    expect(salary).toEqual({paid:18,total:"64080000"});
+    const payments=(await db.query(
+      "SELECT COUNT(*)::int AS n,COUNT(DISTINCT payroll_item_id)::int AS unique_items,COALESCE(SUM(amount),0)::text AS total FROM public.salary_payments",
+    )).rows[0];
+    expect(payments).toEqual({n:18,unique_items:18,total:"64080000"});
+    const journals=(await db.query(
+      "SELECT COUNT(*)::int AS n,COALESCE(SUM(total_debit),0)::text AS debit,COALESCE(SUM(total_credit),0)::text AS credit FROM public.accounting_entries WHERE source='bank_reconciliation' AND source_id BETWEEN 401 AND 418 AND status='posted'",
+    )).rows[0];
+    expect(journals).toEqual({n:18,debit:"64080000",credit:"64080000"});
+    const mutations=(await db.query(
+      "SELECT COUNT(*)::int AS n FROM public.bank_mutations WHERE id BETWEEN 401 AND 418 AND status='posted' AND accounting_posted=true",
+    )).rows[0];
+    expect(mutations.n).toBe(18);
+    expect(firstMutation).not.toBeNull();
+    // A duplicate bank line with the same employee+net amount must NOT
+    // generate a second payroll candidate or salary_payment record.
+    await db.query(
+      "INSERT INTO public.bank_mutations(id,status,company_id,direction,amount,transaction_date,description,bank_account_id,reconciliation_status) VALUES(499,'unmatched',1,'OUT',$1,'2026-12-01',$2,'301','unmatched')",
+      [firstMutation!.amount,"Gaji "+firstMutation!.name+" November 2026"],
+    );
+    expect(await discover(499,"Gaji "+firstMutation!.name+" November 2026","2026-12-01",String(firstMutation!.amount))).toBe("unmatched");
+    expect((await db.query(
+      "SELECT COUNT(*)::int AS n FROM public.bank_reconciliation_matches WHERE mutation_id=499",
+    )).rows[0].n).toBe(0);
+    expect((await db.query("SELECT COUNT(*)::int AS n FROM public.salary_payments")).rows[0].n).toBe(18);
+  });
+
   // July 2026 is the latest company-1 bank OUT month available in DEV.
   // The real July 15 tax mutation amount/date are reused only as synthetic
   // fixtures. Original mutation #145 is never updated or treated as salary.
