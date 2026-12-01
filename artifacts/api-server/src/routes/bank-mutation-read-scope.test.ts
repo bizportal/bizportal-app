@@ -77,7 +77,8 @@ describe("bank mutation read authorization", () => {
     const src = readFileSync(resolve(process.cwd(), "src/routes/bank-reconciliation.ts"), "utf8");
     expect(src.split("settlement_batch.id = settlement_match.candidate_id").length - 1).toBe(2);
     expect(src).not.toContain("settlement_batch.id::text = settlement_match.candidate_id");
-    expect(src).toContain("rule_match.candidate_id = rule.id::text");
+    expect(src).toContain("rule_match.candidate_id = rule.id");
+    expect(src).not.toContain("rule_match.candidate_id = rule.id::text");
   });
 
   it("honors signed OTP sessions ahead of the development-only legacy session", () => {
