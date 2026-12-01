@@ -140,6 +140,25 @@ console.log('VERIFIED_PACKAGE_LOADER_USED',true,'HTTP_SESSION_TESTED',false);
   // role SQL creates a fresh NOLOGIN identity, then the disposable test
   // activates ONLY that temporary role with a synthetic password.
   harness=harness.slice(0,at);
+  // The captured PROD reservation trigger requires a verified draft run and
+  // transaction-local company scope before the reservation is inserted.
+  const reviewAnchor = ' await admin.query("UPDATE payroll_runs SET status=\'reviewed\' WHERE id=32");';
+  const reserveAnchor = ' await admin.query("INSERT INTO payroll_kasbon_auto_reservations(id,company_id,run_id,advance_id,payroll_item_id,employee_id,amount,balance_at_preparation,state,period) VALUES(501,1,32,801,11,101,100000,500000,\'prepared\',\'2026-11-01\')");';
+  if(harness.split(reviewAnchor).length!==2 || harness.split(reserveAnchor).length!==2)
+   throw Error('PROD_RESERVATION_FIXTURE_ANCHOR_CHANGED');
+  harness=harness.replace(reviewAnchor,'').replace(reserveAnchor,`
+ const seed=await admin.connect();
+ try {
+  await seed.query('BEGIN');
+  await seed.query("SELECT set_config('app.payroll_company_id','1',true)");
+  await seed.query("INSERT INTO payroll_kasbon_auto_reservations(id,company_id,run_id,advance_id,payroll_item_id,employee_id,amount,balance_at_preparation,state,period) VALUES(501,1,32,801,11,101,100000,500000,'prepared','2026-11-01')");
+  await seed.query("UPDATE payroll_runs SET status='reviewed' WHERE id=32");
+  await seed.query('COMMIT');
+ } catch(error) {
+  await seed.query('ROLLBACK');
+  throw error;
+ } finally { seed.release(); }
+`);
   const artifactPath=path.join(stage,'native-accrual.mjs');
   fs.copyFileSync(fixedOut,artifactPath,fs.constants.COPYFILE_EXCL);
   const importAnchor="const patched=await import('__FIXED__');";
