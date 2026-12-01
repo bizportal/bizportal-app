@@ -3,7 +3,7 @@ import express from "express";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 
-const calls = vi.hoisted(() => ({ connections: 0, role: null as string | null }));
+const calls = vi.hoisted(() => ({ connections: 0, role: null as string | null, signedRole: null as string | null, signedUserActive: true }));
 vi.mock("@workspace/db", () => ({
   pool: {
     connect: async () => { calls.connections++; throw Error("DATABASE_MUST_NOT_BE_REACHED"); },
@@ -11,8 +11,8 @@ vi.mock("@workspace/db", () => ({
   },
 }));
 vi.mock("./dev-auth", () => ({
-  getProductionSession: () => null,
-  getProductionUser: async () => null,
+  getProductionSession: () => calls.signedRole ? { id: "synthetic-signed-session" } : null,
+  getProductionUser: async () => calls.signedUserActive && calls.signedRole ? { email: "signed@example.invalid", role: calls.signedRole, companyId: 1 } : null,
   getDevSession: () => calls.role ? { id: "fixture", email: "fixture@example.invalid", role: calls.role, companyId: 1 } : null,
   isDevelopmentEnvironment: () => true,
   getFinanceCompanyScope: () => null,
@@ -39,7 +39,7 @@ describe("bank reconciliation real HTTP router unauthorized mutation guard", () 
     if (!addr || typeof addr === "string") throw Error("NO_TEST_LISTENER");
     base = `http://127.0.0.1:${addr.port}`;
   });
-  afterEach(() => { calls.role = null; });
+  afterEach(() => { calls.role = null; calls.signedRole = null; calls.signedUserActive = true; });
   afterAll(async () => {
     if (server) await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve()));
   });
@@ -55,6 +55,27 @@ describe("bank reconciliation real HTTP router unauthorized mutation guard", () 
     expect(response.status).toBe(400);
     const body = await response.json() as { error?: string };
     expect(body.error).toBeTruthy();
+    expect(calls.connections).toBe(0);
+  });
+  it("accepts DB-verified signed super_admin identity before validating malformed ID", async () => {
+    calls.signedRole = "super_admin";
+    const response = await fetch(`${base}/api/bank-reconciliation/invalid/post`, { method: "POST" });
+    expect(response.status).toBe(400);
+    expect(calls.connections).toBe(0);
+  });
+  it("rejects signed session whose DB identity was revoked, even if DEV fallback is admin", async () => {
+    calls.signedRole = "super_admin";
+    calls.signedUserActive = false;
+    calls.role = "admin";
+    const response = await fetch(`${base}/api/bank-reconciliation/33/post`, { method: "POST" });
+    expect(response.status).toBe(401);
+    expect(calls.connections).toBe(0);
+  });
+  it("rejects DB-verified signed employee regardless of DEV admin fallback", async () => {
+    calls.signedRole = "employee";
+    calls.role = "admin";
+    const response = await fetch(`${base}/api/bank-reconciliation/33/post`, { method: "POST" });
+    expect(response.status).toBe(401);
     expect(calls.connections).toBe(0);
   });
   for (const action of ["approve", "post", "unmatch"]) {
