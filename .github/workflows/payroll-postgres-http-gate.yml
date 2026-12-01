@@ -148,3 +148,27 @@ jobs:
             case "$name" in cst-payroll-atomic-fixture-*) docker rm -f "$name" ;; esac
           done < <(docker ps -a --format '{{.Names}}')
           rm -rf -- "$RUNNER_TEMP/payroll-pinned-source"
+
+  prod-promotion-contract:
+    name: Staged PROD contract / isolated PostgreSQL 17 schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Verify staged production identity and configuration (synthetic inputs only)
+        run: node --experimental-strip-types --test scripts/payroll-prod-promotion/test-settlement-config.mjs
+      - name: Pull exact PostgreSQL 17 rehearsal image
+        run: docker pull postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+      - name: Rehearse closed schema in disposable PostgreSQL 17 (no network or host mounts)
+        run: |
+          set -euo pipefail
+          bash scripts/payroll-prod-promotion/test-schema-stage.sh 17 | tee "$RUNNER_TEMP/payroll-schema-stage17.log"
+          grep -Eq '^PG_VERSION=17\.' "$RUNNER_TEMP/payroll-schema-stage17.log"
+          grep -Fxq ALL_DISPOSABLE_SCHEMA_CHECKS_PASS "$RUNNER_TEMP/payroll-schema-stage17.log"
