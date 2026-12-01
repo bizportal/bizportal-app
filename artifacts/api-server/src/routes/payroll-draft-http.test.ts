@@ -26,7 +26,7 @@ vi.mock("@workspace/db", () => ({
           : { rows: [], rowCount: 0 };
         if (sql.startsWith("INSERT INTO") && state.failInsert) throw new Error("simulated isolated insert failure");
         if (sql.startsWith("INSERT INTO")) return {
-          rows: [{ id: 101, company_id: values?.[0], month: values?.[1], year: values?.[2], status: "draft", posting_status: "pending", accounting_entry_id: null, payment_entry_id: null }],
+          rows: [{ id: 101, company_id: values?.[0], month: values?.[1], year: values?.[2], status: "draft", posting_status: "pending", approved_at: null, accounting_entry_id: null, payment_entry_id: null }],
           rowCount: 1,
         };
         return { rows: [], rowCount: 0 };
@@ -98,7 +98,7 @@ describe("DEV payroll draft HTTP guard", () => {
     const response = await create({ month: 11, year: 2026 });
     expect(response.status).toBe(201);
     const payload = await response.json() as { run: { companyId: number; month: number; year: number; status: string } };
-    expect(payload.run).toMatchObject({ companyId: 1, month: 11, year: 2026, status: "draft" });
+    expect(payload.run).toMatchObject({ companyId: 1, month: 11, year: 2026, status: "draft", approvalType: null, approvedAt: null });
     expect(state.calls.map((c) => c.sql.trim().split(" ")[0])).toEqual([
       "BEGIN", "SELECT", "SELECT", "INSERT", "COMMIT",
     ]);

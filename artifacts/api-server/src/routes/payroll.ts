@@ -4,6 +4,7 @@ import { buildPayrollPreview, type PayrollPreviewItem } from "./payroll-preview"
 import { createPayrollAtomicAccountingRouter, payrollAtomicAccountingReady } from "./payroll-accounting-http";
 import { createProdPayrollAtomicAccountingRouter, prodPayrollAccountingReady } from "./payroll-prod-accounting-http";
 import { createProdPayrollApprovalRouter, prodPayrollApprovalReady } from "./payroll-prod-approval-mount";
+import {createProdPayrollDraftRouter,prodPayrollDraftReady,prodPayrollDraftActorAllowed} from "./payroll-prod-draft-http";
 import { isProdPayrollOtpSession, isPinnedProdPayrollAuthority, PROD_PAYROLL_COMPANY_ID } from "./payroll-prod-otp-policy";
 import { createPayrollFinancialPeriodRouter } from "./payroll-financial-period-http";
 import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope, payrollDedicatedEnabled } from "./payroll-db";
@@ -83,6 +84,7 @@ function serializeRun(row: Record<string, unknown>) {
 router.use(createPayrollAtomicAccountingRouter());
 router.use(createProdPayrollAtomicAccountingRouter());
 router.use(createProdPayrollApprovalRouter());
+router.use(createProdPayrollDraftRouter());
 router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
 registerPayrollAttendanceRoutes(router);
@@ -161,20 +163,22 @@ router.get("/payroll/runs/:id", async (req: PayrollRequest, res): Promise<void> 
 // Approval preview is DEV-only; approval itself is separately gated on the
 // selected run. Calculation, salary disbursement and posting remain closed.
 router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
+  const prodDraft=req.payrollProdOtpVerified===true&&prodPayrollDraftActorAllowed(req.payrollActor)&&prodPayrollDraftReady();
   res.json({
     companyId: req.payrollCompanyId,
-    canCreateDraft: isDevelopmentEnvironment()
+    canCreateDraft: prodDraft||(isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_DRAFT_ENABLED === "true"
-      && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
+      && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")),
+    ...(prodDraft?{draftEnvironment:"production"}:{}),
     // The legacy master-salary import is retired even if its old flag is set.
     canGenerate: false,
     canEditItems: isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_ITEM_EDIT_ENABLED === "true"
       && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
-    canPreviewSetup: canPreviewEffectiveSetup(req.payrollActor?.role),
+    canPreviewSetup: prodDraft||canPreviewEffectiveSetup(req.payrollActor?.role),
     canReviewComponents: canReviewDevPayrollComponents(req.payrollActor?.role),
     canEditComponents: canWriteDevPayrollComponents(req.payrollActor?.role),
-    previewSetupStatus: payrollPreviewAvailability(req.payrollActor?.role),
+    previewSetupStatus: prodDraft?"ready":payrollPreviewAvailability(req.payrollActor?.role),
     canPreview: isDevelopmentEnvironment()
       && process.env.PAYROLL_DEV_CALC_PREVIEW_ENABLED === "true"
       && ["owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? "")

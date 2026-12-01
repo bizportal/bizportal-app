@@ -5,7 +5,9 @@ import {buildEffectiveSetupPreview,periodEnd,type EffectiveSalaryRow,type Effect
 
 /** Shared original effective-dated projection for preview and gated Draft apply.
  * The caller owns a single company-scoped transaction; this loader never writes. */
-export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,companyId:number,runId:number){
+export type PayrollSetupProjectionProfile="development"|"production";
+export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,companyId:number,runId:number,
+ profile:PayrollSetupProjectionProfile="development"){
   if(!Number.isSafeInteger(companyId)||companyId<1||!Number.isSafeInteger(runId)||runId<1)
     throw Error("INVALID_PAYROLL_PREVIEW_SCOPE");
   const run=await query("SELECT id,month,year,status FROM public.payroll_runs WHERE company_id=$1 AND id=$2 LIMIT 1",[companyId,runId]);
@@ -21,7 +23,7 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
     " WHERE s.company_id=$1::bigint AND s.employee_id=e.id AND s.effective_from<=$2::date"+
     " ORDER BY s.effective_from DESC,s.id DESC LIMIT 1"+
     ") p ON TRUE WHERE e.company_id=$1::bigint AND e.status='active' AND e.deleted_at IS NULL"+
-    " AND NOT (lower(btrim(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,''))) = 'test kasbon')"+
+    (profile==="development"?" AND NOT (lower(btrim(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,''))) = 'test kasbon')":"")+
     " ORDER BY e.first_name,e.last_name,e.id",[companyId,effectiveThrough]);
   const deductions=await query(
     'SELECT DISTINCT ON (d.employee_id,d.code) d.employee_id AS "employeeId",d.code,'+
@@ -39,7 +41,10 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
   // work-calendar/proration policy exists.
   const periodStart=`${year}-${String(month).padStart(2,"0")}-01`;
   let attendanceRows: Array<Record<string, unknown>> = [];
-  try {
+  // The existing PROD draft role cannot read the optional attendance table.
+  // Keep DEV behavior, but never interpret unavailable PROD attendance as
+  // zero attendance or fabricate records. Attendance never changes pay.
+  if(profile==="development")try {
     const attendance=await query(
       `SELECT a.employee_id AS "employeeId",
               count(*) FILTER (WHERE a.status='present')::integer AS "presentDays",
@@ -72,7 +77,7 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
     const summary=attendanceByEmployee.get(Number(row.employeeId));
     return {
       ...row,
-      attendanceIncludedInPayrollTotals:attendanceIsPayrollEligible({firstName:row.employeeName,lastName:""}),
+      attendanceIncludedInPayrollTotals:profile==="development"&&attendanceIsPayrollEligible({firstName:row.employeeName,lastName:""}),
       attendanceSummary:{
         presentDays:Number(summary?.presentDays??0),
         lateDays:Number(summary?.lateDays??0),
@@ -94,7 +99,7 @@ export async function loadEffectivePayrollSetupPreview(query:ScopedQuery,company
       (row.attendanceIncludedInPayrollTotals?row.attendanceSummary.recordedDays:0),
   }),{recordedDays:0,simulatedDays:0,employeesWithRecords:0,attendanceIncludedRecordedDays:0});
   return {kind:"ok" as const,allocations:auto.allocations,preview:{companyId,runId,year,month,...preview,
-    rows:previewRows,attendanceTotals,attendanceIsPayEvidence:false as const,
+    rows:previewRows,attendanceTotals,...(profile==="production"?{attendanceContextAvailable:false as const}:{}),attendanceIsPayEvidence:false as const,
     attendanceAffectsSalaryCalculation:false as const,readOnly:true as const,
     persisted:false as const,canMaterialize:false as const,readyForPayment:false as const}};
 }

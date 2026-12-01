@@ -11,16 +11,16 @@ type PreviewRow={employeeId:number;employeeName:string;gross:string|null;net:str
 type Preview={companyId:number;runId:number;year:number;month:number;employeeCount:number;
   configuredCount:number;missingSalaryCount:number;missingDeductionConfigCount:number;invalidCount:number;
   rows:PreviewRow[];attendanceTotals:{recordedDays:number;simulatedDays:number;employeesWithRecords:number;attendanceIncludedRecordedDays:number};
-  attendanceIsPayEvidence:false;attendanceAffectsSalaryCalculation:false;
+  attendanceContextAvailable?:false;attendanceIsPayEvidence:false;attendanceAffectsSalaryCalculation:false;
   readOnly:true;persisted:false;canMaterialize:false;readyForPayment:false;
   digest?:string;canApplySetup?:boolean;applySetupStatus?:string};
-type Props={companyId:number;runId:number;year:number;month:number;onApplied?:()=>Promise<void>};
+type Props={companyId:number;runId:number;year:number;month:number;draftEnvironment?:"production"|"development";onApplied?:()=>Promise<void>};
 const fmt=(v:string|null)=>v===null?"Belum tersedia":new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:2}).format(Number(v));
 const moneyValue=(v:unknown):v is string|null=>v===null||(typeof v==="string"&&/^[0-9]+(?:\.[0-9]{1,2})?$/.test(v)&&Number.isFinite(Number(v)));
 const applyStatusLabels:Record<string,string>={
   signed_session_required:"Masuk kembali dengan OTP email untuk menerapkan Draft.",
   role_not_allowed:"Hanya Owner atau Super Admin dapat menerapkan Draft.",
-  feature_disabled:"Penerapan Draft Payroll DEV belum diaktifkan.",
+  feature_disabled:"Penerapan Draft Payroll belum diaktifkan.",
   configuration_incomplete:"Lengkapi gaji, potongan, dan rencana kasbon sebelum menerapkan Draft.",
   draft_not_clean:"Draft sudah berisi data atau tidak lagi bersih; tidak ada data yang akan ditimpa.",
 };
@@ -49,7 +49,7 @@ function validPreview(v:unknown,p:Props):v is Preview{
       Object.values(r.attendanceSummary).every(n=>Number.isSafeInteger(n)&&n>=0)&&
       Array.isArray(r.issues)&&r.issues.every(s=>typeof s==="string"))&&
     x.attendanceTotals&&Object.values(x.attendanceTotals).every(n=>Number.isSafeInteger(n)&&n>=0)&&
-    x.attendanceIsPayEvidence===false&&x.attendanceAffectsSalaryCalculation===false;
+    (x.attendanceContextAvailable===undefined||x.attendanceContextAvailable===false)&&x.attendanceIsPayEvidence===false&&x.attendanceAffectsSalaryCalculation===false;
 }
 
 /** Projection only. Remounted when the selected company or run changes. */
@@ -120,7 +120,7 @@ export function PayrollSetupPreview(props:Props){
   return <section aria-label="Pratinjau gaji dan kasbon" className="space-y-3 rounded-md border p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h3 className="font-semibold">Pratinjau Gaji &amp; Kasbon</h3>
-        <p className="text-xs text-muted-foreground">Pratinjau DEV · Baca-saja. Penerapan Draft merupakan tindakan terpisah; tidak mengurangi saldo kasbon atau membayar gaji.</p></div>
+        <p className="text-xs text-muted-foreground">Pratinjau {props.draftEnvironment==="production"?"PROD":"DEV"} · Baca-saja. Penerapan Draft merupakan tindakan terpisah; tidak mengurangi saldo kasbon atau membayar gaji.</p></div>
       <Button variant="outline" disabled={loading||applying} onClick={()=>setAttempt(n=>n+1)}>{loading?"Memuat pratinjau…":result?"Muat ulang pratinjau":"Tampilkan pratinjau"}</Button>
     </div>
     {notice&&<p role="status" className="text-sm">{notice}</p>}
@@ -130,7 +130,7 @@ export function PayrollSetupPreview(props:Props){
       {!applyReady&&<p className="text-sm text-muted-foreground">{applyStatusLabels[result.applySetupStatus??""]??"Penerapan Draft belum siap. Muat ulang pratinjau setelah konfigurasi diverifikasi."}</p>}
       <div className="rounded-md border border-sky-500/30 bg-sky-500/5 p-3 text-sm space-y-1">
         <p className="font-medium">Rekap Absensi {String(month).padStart(2,"0")}/{year}</p>
-        <p>{result.attendanceTotals.recordedDays} catatan hadir/status tercatat · {result.attendanceTotals.simulatedDays} catatan simulasi DEV · {result.attendanceTotals.employeesWithRecords} karyawan memiliki catatan.</p>
+        {result.attendanceContextAvailable===false?<p>Rekap absensi belum tersedia melalui koneksi Draft Payroll. Tidak dianggap nol hari hadir.</p>:<p>{result.attendanceTotals.recordedDays} catatan hadir/status tercatat · {result.attendanceTotals.simulatedDays} catatan simulasi DEV · {result.attendanceTotals.employeesWithRecords} karyawan memiliki catatan.</p>}
         <p className="text-xs text-muted-foreground">Data absensi ditampilkan sebagai referensi. Absensi belum menjadi faktor prorata, penambah, atau pengurang gaji; jam kerja dan kalender kerja belum ditetapkan.</p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -145,9 +145,9 @@ export function PayrollSetupPreview(props:Props){
           <td className="p-2">{row.employeeName}</td><td className="p-2 text-right">{fmt(row.gross)}</td>
           <td className="p-2 text-right">{fmt(row.deductions.kasbon_deduction)}</td>
           <td className="p-2 text-right">{fmt(row.issues.length?null:row.net)}</td>
-          <td className="p-2 text-right">{row.attendanceSummary.presentDays}</td>
-          <td className="p-2 text-right">{row.attendanceSummary.lateDays}</td>
-          <td className="p-2">{row.attendanceSummary.simulatedDays>0?"Simulasi DEV":row.attendanceSummary.recordedDays>0?"Catatan manual":"Belum ada catatan"}{!row.attendanceIncludedInPayrollTotals?" · Tidak dihitung dalam rekap absensi Payroll":""}</td>
+          <td className="p-2 text-right">{result.attendanceContextAvailable===false?"—":row.attendanceSummary.presentDays}</td>
+          <td className="p-2 text-right">{result.attendanceContextAvailable===false?"—":row.attendanceSummary.lateDays}</td>
+          <td className="p-2">{result.attendanceContextAvailable===false?"Belum tersedia":<>{row.attendanceSummary.simulatedDays>0?"Simulasi DEV":row.attendanceSummary.recordedDays>0?"Catatan manual":"Belum ada catatan"}{!row.attendanceIncludedInPayrollTotals?" · Tidak dihitung dalam rekap absensi Payroll":""}</>}</td>
           <td className="p-2">{row.issues.length?row.issues.map(s=>issues[s]??s.replaceAll("_"," ")).join("; "):row.net===null?"Belum lengkap":"Siap dipratinjau"}</td>
         </tr>)}</tbody>
       </table></div>

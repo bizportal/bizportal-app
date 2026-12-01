@@ -73,6 +73,16 @@ describe("PayrollSetupPreview read-only UI",()=>{
     expect(screen.queryByRole("button",{name:"Terapkan ke Draft Payroll"})).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
   });
+  it("shows unavailable PROD attendance rather than inventing zero present days",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({...payload,attendanceContextAvailable:false})})));
+    render(<PayrollSetupPreview {...props} draftEnvironment="production"/>);
+    fireEvent.click(screen.getByRole("button",{name:"Tampilkan pratinjau"}));
+    expect(await screen.findByText("QA Employee")).toBeTruthy();
+    expect(screen.getByText(/Rekap absensi belum tersedia melalui koneksi Draft Payroll/)).toBeTruthy();
+    expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(screen.queryByText(/0 catatan hadir\/status tercatat/)).toBeNull();
+    expect(screen.queryByRole("button",{name:"Terapkan ke Draft Payroll"})).toBeNull();
+  });
   it("does not render a foreign or materializable response",async()=>{
     const request=vi.fn(async()=>({ok:true,json:async()=>({...payload,companyId:2})}));vi.stubGlobal("fetch",request);
     render(<PayrollSetupPreview {...props}/>);
