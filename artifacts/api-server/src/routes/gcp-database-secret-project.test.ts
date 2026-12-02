@@ -28,7 +28,7 @@ beforeEach(()=>{
  }));
 });
 
-afterEach(()=>vi.unstubAllEnvs());
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
 
 describe("Payroll Draft Secret Manager project pin",()=>{
  it("reads only the pinned Payroll Draft secret from the explicitly configured project",async()=>{
