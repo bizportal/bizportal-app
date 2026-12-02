@@ -24,3 +24,14 @@ describe("QRIS live review visibility", () => {
     expect(source).toContain("Canonical/approvable candidates keep the strict same-date contract.");
   });
 });
+
+
+describe("QRIS live review indicative arithmetic", () => {
+  it("shows live diagnostic net and bank variance while keeping the snapshot read-only", () => {
+    expect(source).toContain("const difference = expectedNet == null ? null : bankAmount - expectedNet;");
+    expect(source).toContain("const hasIdentifiedSettlement = expectedNet != null;");
+    expect(source).toContain('isLiveReviewSnapshot ? "Netto indikatif (read-only)" : "Netto yang diharapkan"');
+    expect(source).toContain('isLiveReviewSnapshot ? "Potongan MDR/biaya (indikatif)" : "Potongan MDR/biaya"');
+    expect(source).toContain("const canSelect = !isReadOnlyEvidence");
+  });
+});

@@ -4901,7 +4901,6 @@ function QrisMutationCard({
     ?? (hasLiveSettlementProposal
       ? auditExpectedNet ?? estimatedOriginalExpectedNet
       : null);
-  const hasIdentifiedSettlement = originalExpectedNet != null;
   const liveDiagnosticExpectedNet = isLiveReviewSnapshot
     ? (numericValue(audit.current_expected_amount) ?? numericValue(audit.net_amount))
     : null;
@@ -4913,6 +4912,8 @@ function QrisMutationCard({
           ? candidateGross * originalExpectedNet / snapshotGross
           : null))
       : originalExpectedNet;
+  // Live review snapshots may show indicative arithmetic, but remain read-only evidence.
+  const hasIdentifiedSettlement = expectedNet != null;
   const canonicalMdr = canonicalSettlementDetails?.mdrAmount != null
     ? numericValue(canonicalSettlementDetails.mdrAmount)
     : null;
@@ -4956,7 +4957,7 @@ function QrisMutationCard({
   const displayedAmountComparison = liveAmountComparison ?? storedAmountComparison;
   const liveAmountMatchesBank = liveAmountComparison != null
     && Math.abs(liveAmountComparison.difference) < 0.5;
-  const difference = originalExpectedNet == null ? null : bankAmount - originalExpectedNet;
+  const difference = expectedNet == null ? null : bankAmount - expectedNet;
   const differenceAbs = difference == null ? null : Math.abs(difference);
   const differenceExplanation = differenceAbs != null && differenceAbs < 0.5
     ? "Tidak ada selisih nominal pada snapshot kandidat. Kandidat tetap perlu diregenerasi karena bukti canonical-nya sudah stale."
@@ -4965,7 +4966,8 @@ function QrisMutationCard({
       : difference != null && difference > 0
       ? `Bank lebih besar ${idrWhole(difference)} daripada netto payment. Periksa payment yang belum masuk, tanggal settlement, atau biaya MDR.`
       : `Netto payment lebih besar ${idrWhole(differenceAbs)} daripada mutasi bank. Periksa nominal payment, provider, dan potongan MDR.`;
-  const canSelect = audit.id != null
+  const canSelect = !isReadOnlyEvidence
+    && audit.id != null
     && (isMatched || isReview)
     && !isApproved
     && !canonicalHistoricalRepairReady
@@ -5253,8 +5255,8 @@ function QrisMutationCard({
                     <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
                       <span>Mutasi bank: <strong>{idr(bankAmount)}</strong></span>
                       <span>Gross payment: <strong>{idr(snapshotGross)}</strong></span>
-                        <span>Potongan MDR/biaya: <strong>{(canonicalMdr ?? auditObservedDeduction) == null ? "Belum dapat dihitung" : idr(canonicalMdr ?? auditObservedDeduction!)}</strong></span>
-                       <span>Netto yang diharapkan: <strong>{originalExpectedNet == null ? "Belum dapat dihitung" : idr(originalExpectedNet)}</strong></span>
+                        <span>{isLiveReviewSnapshot ? "Potongan MDR/biaya (indikatif)" : "Potongan MDR/biaya"}: <strong>{mdr == null ? "Belum dapat dihitung" : idr(mdr)}</strong></span>
+                       <span>{isLiveReviewSnapshot ? "Netto indikatif (read-only)" : "Netto yang diharapkan"}: <strong>{expectedNet == null ? "Belum dapat dihitung" : idr(expectedNet)}</strong></span>
                        <span className="sm:col-span-2">Selisih bank − netto: <strong>{difference == null ? "Belum dapat dihitung" : idrWhole(difference)}</strong></span>
                     </div>
                     <p className="leading-relaxed">{differenceExplanation}</p>
