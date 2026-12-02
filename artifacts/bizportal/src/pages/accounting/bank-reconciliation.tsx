@@ -5385,7 +5385,7 @@ function QrisMutationCard({
                                )}
                              </span>
                              <span className="block truncate font-medium text-indigo-600 dark:text-indigo-400">
-                               Settlement H-1: {expectedSettlementDate ? fmtDate(String(expectedSettlementDate)) : "—"}
+                               Estimasi settlement: {expectedSettlementDate ? fmtDate(String(expectedSettlementDate)) : "—"}
                              </span>
                                <span className="mt-0.5 flex min-w-0 items-center gap-1">
                                 <Badge
