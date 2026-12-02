@@ -15,7 +15,7 @@ beforeEach(()=>{
   client_email:"bizportal-runtime@cst-bizportal-prod.iam.gserviceaccount.com",
   private_key:privateKeyPem,token_uri:"https://oauth2.googleapis.com/token",
  }));
- vi.stubGlobal("fetch",vi.fn(async(input:RequestInfo|URL)=>{
+ vi.stubGlobal("fetch",vi.fn(async(input:string|URL)=>{
   const url=String(input);
   requests.push(url);
   if(url==="https://oauth2.googleapis.com/token"){
