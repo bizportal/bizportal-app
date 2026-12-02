@@ -4,7 +4,14 @@ import ExcelJS from "exceljs";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
-import { getDevSession, isDevelopmentEnvironment } from "./dev-auth";
+import {
+  getDevSession,
+  getProductionSession,
+  getProductionUser,
+  isDevelopmentEnvironment,
+  isSignedOtpDevEnabled,
+  isSignedOtpDevRequired,
+} from "./dev-auth";
 
 const router = Router();
 const COMPANY_ID = 1;
@@ -14,9 +21,17 @@ const MAX_ROWS = 20_000;
 const CANONICAL = ["Date","Description","Debit","Credit","Balance","ERP_CATEGORY","ENTITY_TYPE","ENTITY_NAME","BUSINESS_UNIT","COMPANY","TAX_TYPE","PAYMENT_METHOD","SOURCE_ACCOUNT","PL_FLAG","ACCOUNTING_CLASS","UNIQUE_KEY"];
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 1 } });
 
-function actor(req: Request): string | null {
+async function actorEmail(req: Request): Promise<string | null> {
   if (!isDevelopmentEnvironment()) return null;
-  const user = getDevSession(req);
+  let user: Awaited<ReturnType<typeof getProductionUser>> = null;
+  if (isSignedOtpDevRequired()) {
+    if (!isSignedOtpDevEnabled()) return null;
+    const signedSession = getProductionSession(req);
+    if (!signedSession) return null;
+    user = await getProductionUser(signedSession);
+  } else {
+    user = getDevSession(req);
+  }
   if (!user || !["owner","super_admin","superadmin"].includes(user.role.toLowerCase())) return null;
   return user.email;
 }
@@ -25,11 +40,17 @@ router.use((req, res, next): void => {
     res.status(404).json({ error: "NOT_FOUND" });
     return;
   }
-  if (!actor(req)) {
-    res.status(401).json({ error: "DEV_OWNER_SESSION_REQUIRED" });
-    return;
-  }
-  next();
+  void actorEmail(req).then((email) => {
+    if (!email) {
+      res.status(401).json({ error: "DEV_OWNER_SESSION_REQUIRED" });
+      return;
+    }
+    res.locals.bankMutationImportActorEmail = email;
+    next();
+  }).catch((error) => {
+    req.log?.error?.({error},"DEV bank import Owner authorization failed");
+    res.status(503).json({error:"DEV_OWNER_AUTHORIZATION_UNAVAILABLE"});
+  });
 });
 function autoMap(headers: string[]): Record<string,string> {
   const aliases: Record<string,string[]> = {
@@ -116,7 +137,7 @@ router.patch("/:id/mode", async (req,res) => {
   }
 });
 router.post("/save", async (req,res) => {
-  const email=actor(req);
+  const email=res.locals.bankMutationImportActorEmail as string | undefined;
   if(!email) return res.status(401).json({error:"DEV_OWNER_SESSION_REQUIRED"});
   const body=req.body as {filename?:unknown;column_mapping?:unknown;rows?:unknown;company_id?:unknown;notes?:unknown};
   if(body.company_id!==COMPANY_ID || typeof body.filename!=="string" || !body.filename.trim() || !body.column_mapping || typeof body.column_mapping!=="object" || !Array.isArray(body.rows) || body.rows.length===0 || body.rows.length>MAX_ROWS) return res.status(400).json({error:"INVALID_IMPORT_PAYLOAD"});

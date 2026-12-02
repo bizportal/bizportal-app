@@ -5,7 +5,7 @@ import { parseAmount,normalizeDate,default as importRouter } from "./dev-bank-mu
 import express from "express";
 import ExcelJS from "exceljs";
 import pg from "pg";
-import { createDevAuthRouter } from "./dev-auth";
+import { createDevAuthRouter, setProductionSessionCookie } from "./dev-auth";
 
 describe("DEV bank mutation import",()=>{
   it.each([
@@ -81,6 +81,47 @@ describe("DEV bank mutation import",()=>{
     } finally {
       await new Promise<void>(resolve=>server.close(()=>resolve()));
       for(const [key,value] of [["APP_ENV",previous.app],["NODE_ENV",previous.node],["SESSION_SECRET",previous.secret],["DEV_LOGIN_EMAILS",previous.emails],["DEV_LOGIN_ROLE",previous.role],["BIZPORTAL_BANK_MUTATION_IMPORT_ENABLED_DEV",previous.flag]] as const){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+    }
+  });
+  it("accepts only an active Owner from the verified signed email-OTP DEV session",async()=>{
+    const previous={app:process.env.APP_ENV,node:process.env.NODE_ENV,secret:process.env.BIZPORTAL_SESSION_SECRET,otp:process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV,flag:process.env.BIZPORTAL_BANK_MUTATION_IMPORT_ENABLED_DEV};
+    process.env.APP_ENV="development";process.env.NODE_ENV="test";
+    process.env.BIZPORTAL_SESSION_SECRET="qa-signed-otp-import-secret-01234567890123456789";
+    process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV="true";
+    process.env.BIZPORTAL_BANK_MUTATION_IMPORT_ENABLED_DEV="true";
+    mockQuery.mockImplementation(async(sql:string)=>{
+      if(sql.includes("from public.users")){
+        return {rows:[{user_data:{id:"qa-owner",email:"qa-owner@example.invalid",role:"owner",company_id:1,status:"active",is_active:true}}],rowCount:1};
+      }
+      return {rows:[],rowCount:0};
+    });
+    const app=express();app.use(express.json());app.get("/qa-only/session",(_req,res)=>{
+      setProductionSessionCookie(res,{id:"qa-owner",email:"qa-owner@example.invalid",issuedAt:Date.now(),expiresAt:Date.now()+600000});
+      res.json({ok:true});
+    });app.use("/api/bank-mutation-import",importRouter);
+    const server=app.listen(0,"127.0.0.1");
+    try{
+      await new Promise<void>(resolve=>server.once("listening",resolve));
+      const address=server.address();if(!address||typeof address==="string")throw new Error("TEST_SERVER_ADDRESS_UNAVAILABLE");
+      const base=`http://127.0.0.1:${address.port}`;
+      const session=await fetch(base+"/qa-only/session");
+      const cookie=(session.headers.get("set-cookie")??"").split(";")[0]??"";
+      expect(cookie).toContain("bizportal_supabase_session=");
+      const allowed=await fetch(base+"/api/bank-mutation-import/recon",{headers:{cookie}});
+      expect(allowed.status).toBe(200);
+      expect(await allowed.json()).toEqual({rows:[]});
+      mockQuery.mockImplementation(async(sql:string)=>{
+        if(sql.includes("from public.users")){
+          return {rows:[{user_data:{id:"qa-owner",email:"qa-owner@example.invalid",role:"admin",company_id:1,status:"active",is_active:true}}],rowCount:1};
+        }
+        return {rows:[],rowCount:0};
+      });
+      const denied=await fetch(base+"/api/bank-mutation-import/recon",{headers:{cookie}});
+      expect(denied.status).toBe(401);
+    }finally{
+      await new Promise<void>(resolve=>server.close(()=>resolve()));
+      mockQuery.mockReset();
+      for(const [key,value] of [["APP_ENV",previous.app],["NODE_ENV",previous.node],["BIZPORTAL_SESSION_SECRET",previous.secret],["BIZPORTAL_SIGNED_OTP_ENABLED_DEV",previous.otp],["BIZPORTAL_BANK_MUTATION_IMPORT_ENABLED_DEV",previous.flag]] as const){if(value===undefined)delete process.env[key];else process.env[key]=value;}
     }
   });
 });

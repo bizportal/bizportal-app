@@ -649,12 +649,9 @@ suite("Canonical kasbon finalization + Payroll preview on disposable PostgreSQL"
       Saldo:"100.000.000",
       Referensi:"PAYROLL-2026-11-"+String(201+index),
     }));
-    process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV="false";
-    const devLogin=await fetch(httpBase+"/auth/dev-login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email:"payroll-qa@example.invalid"})});
-    expect(devLogin.status).toBe(200);
-    const devCookie=(devLogin.headers.get("set-cookie")??"").split(";")[0]??"";
-    expect(devCookie).toContain("bizportal_dev_session=");
-    process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV="true";
+    const devCookie=signedCookie;
+    expect(devCookie).toContain("bizportal_supabase_session=");
+    expect(process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV).toBe("true");
     const imported=await fetch(httpBase+"/api/bank-mutation-import/save",{method:"POST",headers:{cookie:devCookie,"content-type":"application/json"},body:JSON.stringify({
       filename:"mandiri-payroll-qa.csv",
       column_mapping:{Tanggal:"Date",Keterangan:"Description",Debit:"Debit",Kredit:"Credit",Saldo:"Balance",Referensi:"UNIQUE_KEY"},
