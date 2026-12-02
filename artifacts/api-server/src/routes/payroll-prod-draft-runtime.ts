@@ -10,13 +10,16 @@ let installed:Binding|null=null;
 let pending:{key:string;promise:Promise<boolean>}|null=null;
 
 export function prodPayrollDraftConfigured():boolean{
+ const secretProjectId=process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD?.trim();
  return prodPayrollHttpEnabled()&&process.env.PAYROLL_PROD_DRAFT_ENABLED==="true"&&
   process.env.PAYROLL_DRAFT_GCP_SECRET_NAME_PROD==="bizportal-payroll-draft-prod"&&
+  !!secretProjectId&&/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(secretProjectId)&&
   process.env.PAYROLL_DRAFT_DATABASE_URL_PROD===undefined;
 }
 function key():string|null{
  return prodPayrollDraftConfigured()&&isProductionSessionSigningReady()
-  ? JSON.stringify({account:prodPayrollOtpAccount(),apply:process.env.PAYROLL_PROD_SETUP_APPLY_ENABLED==="true"})
+  ? JSON.stringify({account:prodPayrollOtpAccount(),secretProjectId:process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD?.trim(),
+    apply:process.env.PAYROLL_PROD_SETUP_APPLY_ENABLED==="true"})
   : null;
 }
 export function getReadyProdPayrollDraftRuntime():Binding|null{
@@ -135,7 +138,9 @@ export async function prepareProdPayrollDraftRuntime():Promise<boolean>{
   let pool:ReturnType<typeof createProdPayrollDraftPool>|null=null;
   let stage:PayrollStartupStage="gcp_secret_read";
   try{
-   const raw=await readSecret("bizportal-payroll-draft-prod");
+   const raw=await readSecret("bizportal-payroll-draft-prod",{
+    projectId:process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD,
+   });
    await assertCurrent();stage="pool_config";
    pool=createProdPayrollDraftPool(raw);
    const binding=Object.freeze({pool,key:current});

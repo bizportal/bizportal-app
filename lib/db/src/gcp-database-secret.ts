@@ -118,13 +118,22 @@ async function getAccessToken(
 
 export async function readSecret(
   secretName: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; projectId?: string } = {},
 ): Promise<string> {
+  const requestedProjectId = options.projectId?.trim();
+  if (options.projectId !== undefined && (
+    secretName !== "bizportal-payroll-draft-prod" ||
+    !requestedProjectId ||
+    !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(requestedProjectId)
+  )) {
+    throw new Error("GCP_SECRET_PROJECT_OVERRIDE_NOT_ALLOWED");
+  }
   const credentials = getCredentials(secretName);
   const accessToken = await getAccessToken(credentials, options.signal);
+  const secretProjectId = requestedProjectId ?? credentials.project_id!;
   const resource = [
     "https://secretmanager.googleapis.com/v1",
-    `projects/${encodeURIComponent(credentials.project_id!)}`,
+    `projects/${encodeURIComponent(secretProjectId)}`,
     `secrets/${encodeURIComponent(secretName)}`,
     "versions/latest:access",
   ].join("/");

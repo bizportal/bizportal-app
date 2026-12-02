@@ -5,7 +5,7 @@ import {beforeEach,afterEach,describe,expect,it,vi} from "vitest";
 
 const state=vi.hoisted(()=>({
  actorRole:"owner",actorCompany:1,active:true,actorId:"fixture-owner",login:"bizportal_payroll_prod_login",
- scoped:"bizportal_payroll_prod",excessive:false,roleMemberships:1,secretReads:0,connections:0,ends:0,
+ scoped:"bizportal_payroll_prod",excessive:false,roleMemberships:1,secretReads:0,secretProjectId:null as string|null,connections:0,ends:0,
  queries:[] as {sql:string,args:unknown[]}[],draft:false,items:0,pendingDraft:false,pendingItems:0,
  incomplete:false,failItem:false,disableBeforeCommit:false,authReads:0,
 }));
@@ -58,7 +58,7 @@ vi.mock("@workspace/db",()=>({
  pool:{query:async()=>{state.authReads++;return rows([{user_data:{id:state.actorId,email:"owner@example.test",
   role:state.actorRole,status:"active",is_active:state.active,company_id:state.actorCompany}}]);}},
  getRuntimeDatabaseUrl:vi.fn(),
- readSecret:async(name:string)=>{expect(name).toBe("bizportal-payroll-draft-prod");state.secretReads++;return "fixture-only";},
+ readSecret:async(name:string,options?:{projectId?:string})=>{expect(name).toBe("bizportal-payroll-draft-prod");state.secretReads++;state.secretProjectId=options?.projectId??null;return "fixture-only";},
  createProdPayrollDraftPool:()=>({connect:async()=>{state.connections++;return client;},end:async()=>{state.ends++;}}),
 }));
 let server:Server|undefined,base="";
@@ -90,14 +90,14 @@ const mutations=()=>state.queries.filter(q=>/^\s*(INSERT|UPDATE|DELETE)\b/i.test
 beforeEach(()=>{
  vi.resetModules();vi.clearAllMocks();
  Object.assign(state,{actorRole:"owner",actorCompany:1,active:true,actorId:"fixture-owner",login:"bizportal_payroll_prod_login",
- scoped:"bizportal_payroll_prod",excessive:false,roleMemberships:1,secretReads:0,connections:0,ends:0,
+ scoped:"bizportal_payroll_prod",excessive:false,roleMemberships:1,secretReads:0,secretProjectId:null,connections:0,ends:0,
  draft:false,items:0,pendingDraft:false,pendingItems:0,incomplete:false,failItem:false,disableBeforeCommit:false,authReads:0});
  state.queries.length=0;
  for(const [k,v] of Object.entries({
   APP_ENV:"production",NODE_ENV:"test",BIZPORTAL_SESSION_SECRET:"fixture-only-owner-draft-session-secret-0001",
   PAYROLL_PROD_HTTP_ENABLED:"true",PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED:"true",
   PAYROLL_PROD_DRAFT_ENABLED:"true",PAYROLL_PROD_SETUP_APPLY_ENABLED:"true",
-  PAYROLL_DRAFT_GCP_SECRET_NAME_PROD:"bizportal-payroll-draft-prod",PAYROLL_DRAFT_DATABASE_URL_PROD:undefined,
+  PAYROLL_DRAFT_GCP_SECRET_NAME_PROD:"bizportal-payroll-draft-prod",PAYROLL_DRAFT_GCP_PROJECT_ID_PROD:"secret-504012",PAYROLL_DRAFT_DATABASE_URL_PROD:undefined,
   BIZPORTAL_SIGNED_OTP_ACCOUNT_ID_PROD:"fixture-owner",BIZPORTAL_SIGNED_OTP_ACCOUNT_EMAIL_PROD:"owner@example.test",
   BIZPORTAL_SIGNED_OTP_ACCOUNT_ROLE_PROD:"owner",
  }))vi.stubEnv(k,v);
@@ -112,6 +112,21 @@ describe("staged PROD Draft adapter, real HMAC and canonical core, simulated dat
   const {runtime,cookie}=await start();
   expect(await runtime.prepareProdPayrollDraftRuntime()).toBe(false);
   expect((await send(cookie())).status).toBe(404);expect(state.secretReads).toBe(0);
+ });
+ it("stays closed without an explicit managed-secret project pin",async()=>{
+  vi.stubEnv("PAYROLL_DRAFT_GCP_PROJECT_ID_PROD",undefined);
+  const {runtime}=await start();
+  expect(runtime.prodPayrollDraftConfigured()).toBe(false);
+  expect(await runtime.prepareProdPayrollDraftRuntime()).toBe(false);
+  expect(state.secretReads).toBe(0);
+ });
+ it("invalidates the prepared runtime when the pinned secret project changes",async()=>{
+  const {runtime}=await start();
+  expect(await runtime.prepareProdPayrollDraftRuntime()).toBe(true);
+  expect(runtime.getReadyProdPayrollDraftRuntime()).not.toBeNull();
+  vi.stubEnv("PAYROLL_DRAFT_GCP_PROJECT_ID_PROD","another-secret-project");
+  expect(runtime.prodPayrollDraftConfigured()).toBe(true);
+  expect(runtime.getReadyProdPayrollDraftRuntime()).toBeNull();
  });
  it.each(["postgres","bizportal_payroll_approver_prod","bizportal_payroll_settlement_prod"])("rejects a different login %s",async login=>{
   state.login=login;const {runtime}=await start();
@@ -128,6 +143,7 @@ describe("staged PROD Draft adapter, real HMAC and canonical core, simulated dat
   const {runtime,cookie}=await start();
   expect((await send(cookie())).status).toBe(503);expect(state.connections).toBe(0);
   expect(await runtime.prepareProdPayrollDraftRuntime()).toBe(true);
+  expect(state.secretProjectId).toBe("secret-504012");
   expect((await send(cookie(false))).status).toBe(401);
   expect((await send(cookie(true,"super_admin"))).status).toBe(401);
   state.active=false;expect((await send(cookie())).status).toBe(403);
