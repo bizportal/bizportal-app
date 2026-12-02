@@ -8,6 +8,10 @@ const source = readFileSync(
 );
 
 describe("QRIS live review visibility", () => {
+  it("labels expected settlement date as an estimate rather than a fixed H-1 rule", () => {
+    expect(source).toContain("Estimasi settlement:");
+    expect(source).not.toContain("Settlement H-1:");
+  });
   it("renders live review snapshots as read-only candidate evidence", () => {
     expect(source).toContain('"live_qris_review_snapshot"');
     expect(source).toContain("isReadOnlyReviewSnapshot");
