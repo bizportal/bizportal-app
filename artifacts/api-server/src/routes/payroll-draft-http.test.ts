@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   actor: { id: "dev-admin", email: "dev@example.test", role: "admin", companyId: null as number | null, firstName: null, lastName: null },
   existing: false,
   failInsert: false,
+  approvedAt: null as string | null,
   calls: [] as Array<{ sql: string; values: unknown[] | undefined }>,
   released: 0,
 }));
@@ -26,7 +27,7 @@ vi.mock("@workspace/db", () => ({
           : { rows: [], rowCount: 0 };
         if (sql.startsWith("INSERT INTO") && state.failInsert) throw new Error("simulated isolated insert failure");
         if (sql.startsWith("INSERT INTO")) return {
-          rows: [{ id: 101, company_id: values?.[0], month: values?.[1], year: values?.[2], status: "draft", posting_status: "pending", approved_at: null, accounting_entry_id: null, payment_entry_id: null }],
+          rows: [{ id: 101, company_id: values?.[0], month: values?.[1], year: values?.[2], status: "draft", posting_status: "pending", approved_at: state.approvedAt, accounting_entry_id: null, payment_entry_id: null }],
           rowCount: 1,
         };
         return { rows: [], rowCount: 0 };
@@ -66,6 +67,7 @@ describe("DEV payroll draft HTTP guard", () => {
     state.actor.companyId = null;
     state.existing = false;
     state.failInsert = false;
+    state.approvedAt = null;
     state.calls.length = 0;
     state.released = 0;
     delete process.env.PAYROLL_DEV_DRAFT_ENABLED;
@@ -144,6 +146,17 @@ describe("DEV payroll draft HTTP guard", () => {
     ]);
     expect(state.released).toBe(1);
     expect(state.calls.some((c) => /journal|payroll_items|cash_advances/i.test(c.sql))).toBe(false);
+  });
+
+  it("rolls back when an inserted Draft unexpectedly has an approval timestamp", async () => {
+    process.env.PAYROLL_DEV_DRAFT_ENABLED = "true";
+    state.approvedAt = "2026-11-17T10:00:00Z";
+    const response = await create({ month: 12, year: 2099 });
+    expect(response.status).toBe(503);
+    expect(state.calls.map((c) => c.sql.trim().split(" ")[0])).toEqual([
+      "BEGIN", "SELECT", "SELECT", "INSERT", "ROLLBACK",
+    ]);
+    expect(state.released).toBe(1);
   });
 
   it("rejects duplicate periods after lock and rolls back without inserting", async () => {
