@@ -50,4 +50,9 @@ describe("Payroll Draft Secret Manager project pin",()=>{
    .rejects.toThrow("GCP_SECRET_PROJECT_OVERRIDE_NOT_ALLOWED");
   expect(requests).toHaveLength(0);
  });
+ it("rejects an empty project pin for the Payroll Draft secret",async()=>{
+  await expect(readSecret("bizportal-payroll-draft-prod",{projectId:"   "}))
+   .rejects.toThrow("GCP_SECRET_PROJECT_OVERRIDE_NOT_ALLOWED");
+  expect(requests).toHaveLength(0);
+ });
 });
