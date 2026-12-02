@@ -120,6 +120,13 @@ describe("staged PROD Draft adapter, real HMAC and canonical core, simulated dat
   expect(await runtime.prepareProdPayrollDraftRuntime()).toBe(false);
   expect(state.secretReads).toBe(0);
  });
+ it("invalidates the prepared runtime when the pinned secret project changes",async()=>{
+  const {runtime}=await start();
+  expect(await runtime.prepareProdPayrollDraftRuntime()).toBe(true);
+  expect(runtime.getReadyProdPayrollDraftRuntime()).not.toBeNull();
+  vi.stubEnv("PAYROLL_DRAFT_GCP_PROJECT_ID_PROD","another-secret-project");
+  expect(runtime.getReadyProdPayrollDraftRuntime()).toBeNull();
+ });
  it.each(["postgres","bizportal_payroll_approver_prod","bizportal_payroll_settlement_prod"])("rejects a different login %s",async login=>{
   state.login=login;const {runtime}=await start();
   await expect(runtime.prepareProdPayrollDraftRuntime()).rejects.toThrow("PAYROLL_PROD_DRAFT_BOOTSTRAP_UNAVAILABLE");
