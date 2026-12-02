@@ -34,3 +34,4 @@ describe("QRIS live review indicative arithmetic", () => {
     expect(source).toContain('isLiveReviewSnapshot ? "Potongan MDR/biaya (indikatif)" : "Potongan MDR/biaya"');
     expect(source).toContain("const canSelect = !isReadOnlyEvidence");
   });
+});
