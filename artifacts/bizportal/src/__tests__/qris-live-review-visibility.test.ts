@@ -26,6 +26,7 @@ describe("QRIS live review visibility", () => {
 });
 
 
+describe("QRIS live review indicative arithmetic", () => {
   it("shows live diagnostic net and bank variance while keeping the snapshot read-only", () => {
     expect(source).toContain("const difference = expectedNet == null ? null : bankAmount - expectedNet;");
     expect(source).toContain("const hasIdentifiedSettlement = expectedNet != null;");
