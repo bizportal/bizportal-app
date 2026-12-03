@@ -3,7 +3,7 @@ import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
 import { prepareProdPayrollSettlementRuntime } from "./routes/payroll-prod-settlement-bootstrap";
 import { prepareProdPayrollApprovalRuntime, prodPayrollApprovalConfigured } from "./routes/payroll-prod-approval-runtime";
-import { prepareProdPayrollDraftRuntime, prodPayrollDraftConfigured } from "./routes/payroll-prod-draft-runtime";
+import { prepareProdPayrollDraftRuntime, prodPayrollDraftConfigured, probeProdPayrollDraftReadiness, prodPayrollDraftPreflightConfigured } from "./routes/payroll-prod-draft-runtime";
 import { prodPayrollHttpEnabled } from "./routes/payroll-prod-otp-policy";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
 import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
@@ -49,6 +49,18 @@ async function initializeProductionSessionSigningInBackground(
         : "Production session signing recovered after retry",
     );
     startupInitializationTimer = null;
+    // Distinct one-shot preflight: actual managed secret and dedicated PostgreSQL
+    // TLS/role validation under READ ONLY + ROLLBACK. All writer gates stay OFF.
+    if(prodPayrollDraftPreflightConfigured()){
+      try{
+        const prepared=await probeProdPayrollDraftReadiness();
+        logger.info({prepared},"PROD Payroll draft READ ONLY preflight");
+      }catch(error){
+        const diagnostic=payrollStartupDiagnostic(error);
+        logger.warn({code:"PAYROLL_PROD_DRAFT_PREFLIGHT_UNAVAILABLE",...diagnostic},
+          "PROD Payroll draft read-only preflight did not pass; writers remain closed");
+      }
+    }
     // Explicit opt-in only, after signed-session initialization. This is a
     // readiness probe, not an approval or posting. Do not schedule retries.
     if (prodPayrollDraftConfigured()) {
