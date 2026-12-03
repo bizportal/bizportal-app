@@ -5,6 +5,10 @@ on:
     branches: [main, develop, "dev/ai-task-kasbon-main-0a7a0fc7"]
     paths:
       - 'artifacts/api-server/src/routes/payroll*'
+      - 'artifacts/api-server/src/lib/accounting.ts'
+      - 'lib/db/src/schema/accounting.ts'
+      - 'lib/db/src/schema/companies.ts'
+      - 'pnpm-lock.yaml'
       - 'scripts/payroll-*/**'
       - 'artifacts/api-server/src/index.ts'
       - '.github/workflows/payroll-postgres-http-gate.yml'

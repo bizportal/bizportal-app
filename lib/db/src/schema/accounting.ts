@@ -344,6 +344,7 @@ export const accountingEntriesTable = pgTable("accounting_entries", {
 
 export const accountingEntryLinesTable = pgTable("accounting_entry_lines", {
   id: serial("id").primaryKey(),
+  companyId: integer("company_id"),
   entryId: integer("entry_id")
     .notNull()
     .references(() => accountingEntriesTable.id, { onDelete: "cascade" }),
@@ -623,6 +624,7 @@ export const insertEntrySchema = createInsertSchema(accountingEntriesTable).omit
 export const insertEntryLineSchema = createInsertSchema(accountingEntryLinesTable).omit({
   id: true,
   entryId: true,
+  companyId: true,
 });
 
 export type Company = typeof companiesTable.$inferSelect;

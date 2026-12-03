@@ -69,6 +69,12 @@ async function unchanged(){
  const s=await state();assert.deepEqual(s,{entries:0,lines:0,audit:0,outbox:0,balance:'500000.00',reservation:'prepared',status:'reviewed',entry_id:null,payments:0});assert.equal(outsideQueries,0);
 }
 const fixtureInput=fixture();
+async function assertJournalCompany(tx:any,entryId:number,companyId:number){
+ const persisted:any=await tx.execute(sql`SELECT e.company_id AS header_company_id,l.company_id AS line_company_id
+  FROM accounting_entries e JOIN accounting_entry_lines l ON l.entry_id=e.id WHERE e.id=${entryId} ORDER BY l.id`);
+ assert.ok(persisted.rows.length>0,'persisted journal must contain detail lines');
+ for(const line of persisted.rows)assert.deepEqual(line,{header_company_id:companyId,line_company_id:companyId});
+}
 async function executeAtomic(companyId=1,failure=''){
  const db=drizzle(writer!);
  return db.transaction(async(tx)=>{
@@ -90,6 +96,7 @@ async function executeAtomic(companyId=1,failure=''){
    const journal:any=await tx.execute(sql`SELECT * FROM accounting_entries WHERE id=${r.accounting_entry_id} AND company_id=${companyId} AND source='payroll' AND source_id=32 AND ref='PAYROLL-32' AND status='posted' FOR SHARE`);
    const verified=journal.rows[0];
    if(!verified||verified.total_debit!=='5200000.00'||verified.total_credit!=='5200000.00')throw Error('REPLAY_JOURNAL_NOT_VERIFIED');
+   await assertJournalCompany(tx,verified.id,companyId);
    const confirmed:any=await tx.execute(sql`SELECT id FROM payroll_kasbon_auto_reservations WHERE run_id=32 AND company_id=${companyId} AND state='confirmed'`);
    if(confirmed.rows.length!==1)throw Error('REPLAY_RESERVATION_NOT_CONFIRMED');
    return {entryId:verified.id,reused:true};
@@ -107,6 +114,7 @@ async function executeAtomic(companyId=1,failure=''){
   // Real persisted journal readback, not the writer's returned claim alone.
   const verify:any=await tx.execute(sql`SELECT company_id,source,source_id,status,total_debit,total_credit FROM accounting_entries WHERE id=${entry.entryId}`);
   assert.deepEqual(verify.rows[0],{company_id:companyId,source:'payroll',source_id:32,status:'posted',total_debit:plan.debitTotal,total_credit:plan.creditTotal});
+  await assertJournalCompany(tx,entry.entryId,companyId);
   for(const h of hold.rows){
    const settlement:any=await tx.execute(sql`UPDATE cash_advances SET remaining_amount=remaining_amount-${h.amount}::numeric,settled_amount=settled_amount+${h.amount}::numeric WHERE id=${h.advance_id} AND company_id=${companyId} AND remaining_amount=${h.balance_at_preparation}::numeric RETURNING id`);
    assert.equal(settlement.rows.length,1);
@@ -148,8 +156,8 @@ try{
  CREATE TABLE payroll_kasbon_auto_reservations(id integer PRIMARY KEY,company_id integer,run_id integer,advance_id integer,payroll_item_id integer,employee_id integer,amount numeric(16,2),balance_at_preparation numeric(16,2),state text);
  CREATE TABLE salary_payments(id serial PRIMARY KEY);
  INSERT INTO employees VALUES(101,1,'active'),(201,2,'active');
- INSERT INTO financial_periods VALUES(1,2026,11,false,false);
- INSERT INTO accounting_journals(id,company_id,code,name,type) VALUES(701,1,'GENERAL','Synthetic General','general');
+ INSERT INTO financial_periods VALUES(1,2026,11,false,false),(2,2026,11,false,false);
+ INSERT INTO accounting_journals(id,company_id,code,name,type) VALUES(701,1,'GENERAL','Synthetic General','general'),(702,2,'GENERAL2','Synthetic General Company 2','general');
  CREATE ROLE ci_payroll_atomic LOGIN PASSWORD 'disposable-ci-only' NOSUPERUSER NOBYPASSRLS;
  GRANT USAGE ON SCHEMA public TO ci_payroll_atomic;
  GRANT SELECT,INSERT,UPDATE ON accounting_entries,accounting_entry_lines,journal_sequences,ledger_events,financial_outbox_events TO ci_payroll_atomic;
@@ -158,6 +166,7 @@ try{
  GRANT SELECT,UPDATE ON payroll_runs,cash_advances,payroll_kasbon_auto_reservations TO ci_payroll_atomic;
  GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ci_payroll_atomic;`);
  for(const a of fixtureInput.accounts)await admin.query('INSERT INTO chart_of_accounts(id,company_id,code,name,type,is_active,is_postable,is_header,status) VALUES($1,1,$2,$3,$4,true,true,false,$5)',[a.id,'SYNTH-'+a.id,'Synthetic '+a.type,a.type,a.status]);
+ for(const a of fixtureInput.accounts)await admin.query('INSERT INTO chart_of_accounts(id,company_id,code,name,type,is_active,is_postable,is_header,status) VALUES($1,2,$2,$3,$4,true,true,false,$5)',[a.id+100,'SYNTH-'+(a.id+100),'Synthetic Company 2 '+a.type,a.type,a.status]);
  for(const table of ['accounting_entries','journal_sequences','ledger_events','financial_outbox_events','payroll_runs','cash_advances','payroll_kasbon_auto_reservations','employees','chart_of_accounts','accounting_journals','financial_periods']){
   await admin.query(`ALTER TABLE ${quote(table)} ENABLE ROW LEVEL SECURITY; CREATE POLICY ci_scope ON ${quote(table)} TO ci_payroll_atomic USING(company_id=NULLIF(current_setting('app.payroll_company_id',true),'')::integer) WITH CHECK(company_id=NULLIF(current_setting('app.payroll_company_id',true),'')::integer)`);
  }
@@ -180,6 +189,34 @@ try{
  const result=await executeAtomic();assert.equal(result.reused,false);
  const success=await state();assert.deepEqual(success,{entries:1,lines:6,audit:1,outbox:1,balance:'400000.00',reservation:'confirmed',status:'approved',entry_id:result.entryId,payments:0});assert.equal(outsideQueries,0);ok('existing native writer commits journal, audit, outbox, kasbon and payroll together under restricted role');
  const replay=await executeAtomic();assert.equal(replay.entryId,result.entryId);assert.equal(replay.reused,true);assert.deepEqual(await state(),success);ok('replay reuses same verified journal without duplicate kasbon');
+ await reset();
+ const companyTwo=fixture();
+ companyTwo.companyId=2;companyTwo.run={...companyTwo.run,id:33,companyId:2};
+ companyTwo.items=companyTwo.items.map(i=>({...i,id:21,employeeId:201}));companyTwo.activeEmployeeIds=[201];
+ companyTwo.reservations=companyTwo.reservations.map(h=>({...h,companyId:2,runId:33,advanceId:802,
+  payrollItemId:21,employeeId:201,receivableAccountId:h.receivableAccountId!+100}));
+ companyTwo.mapping={salaryExpenseAccountId:110,allowanceExpenseAccountId:110,
+  salaryPayableAccountId:111,taxPayableAccountId:112,bpjsPayableAccountId:113};
+ companyTwo.accounts=companyTwo.accounts.map(a=>({...a,id:a.id+100,companyId:2}));
+ const companyTwoPlan=prepareReviewedPayrollAccrual(sign(companyTwo));
+ const postCompanyTwo=()=>drizzle(writer!).transaction(async tx=>{
+  await tx.execute(sql`SELECT set_config('app.payroll_company_id','2',true)`);
+  const posted=await patched.PayrollJournalService.postAccrualJournal(companyTwoPlan.mapping,companyTwoPlan.params,tx);
+  await assertJournalCompany(tx,posted.entryId,2);
+  return posted;
+ });
+ const companyTwoResult=await postCompanyTwo();
+ const companyTwoJournal=(await admin.query('SELECT company_id,journal_id,source,source_id,status,total_debit::text,total_credit::text FROM accounting_entries WHERE id=$1',[companyTwoResult.entryId])).rows[0];
+ assert.deepEqual(companyTwoJournal,{company_id:2,journal_id:702,source:'payroll',source_id:33,
+  status:'posted',total_debit:'5200000.00',total_credit:'5200000.00'});
+ const companyTwoLines=(await admin.query('SELECT l.company_id AS line_company_id,a.company_id AS account_company_id FROM accounting_entry_lines l JOIN chart_of_accounts a ON a.id=l.account_id WHERE l.entry_id=$1 ORDER BY l.id',[companyTwoResult.entryId])).rows;
+ assert.equal(companyTwoLines.length,6);
+ for(const line of companyTwoLines)assert.deepEqual(line,{line_company_id:2,account_company_id:2});
+ const companyTwoState=await state();
+ assert.deepEqual(companyTwoState,{entries:1,lines:6,audit:1,outbox:1,balance:'500000.00',reservation:'prepared',status:'reviewed',entry_id:null,payments:0});
+ assert.equal((await postCompanyTwo()).entryId,companyTwoResult.entryId);
+ assert.deepEqual(await state(),companyTwoState);assert.equal(outsideQueries,0);
+ ok('native company 2 accrual inherits header identity on every line and replays without duplicate artifacts');
  for(const stage of ['after_journal','after_kasbon','after_payroll']){
   await reset();await assert.rejects(executeAtomic(1,stage),/INJECTED_/);await unchanged();ok('rollback '+stage+' leaves zero journal/lines/audit/outbox and preserves balance');
  }

@@ -1,0 +1,14 @@
+{
+  "format": "payroll-frozen-production-inputs-v1",
+  "sourceRepository": "bizportal/bizportal-app",
+  "sourceCommit": "3f4799fb0137ae64fc24e58bb3939ae58c1cdae8",
+  "frozenInputSha256": {
+    "lib/db/src/schema/accounting.ts": "ad3bc724b6c61ed9aee5d20bed220bc300fa745657e09efd2fb03fe183191744",
+    "scripts/payroll-atomic-rehearsal/legacy-transaction-bound.patch": "d7ab5fbadd1e8c9478842c941cc2e02cdfd6a0ecbf8a55b238d2729c5a043179"
+  },
+  "canonicalInputSha256": {
+    "lib/db/src/schema/companies.ts": "14c3ad34058b7e5a4553c450c58361cde133507538e134ca5d92fb38bf6b3273",
+    "pnpm-lock.yaml": "b5d571cd29c40263f26d13a28ce16d93b2eafe5447e941779bb1dd4346fb372c"
+  },
+  "purpose": "Reproduce the existing production artifact without promoting DEV company ownership changes. Production activation and independently configured release pin remain unchanged."
+}
