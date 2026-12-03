@@ -77,7 +77,7 @@ describe("default-OFF production Draft preflight never opens writers",()=>{
  it.each([["PAYROLL_DRAFT_GCP_PROJECT_ID_PROD","other-project"],
   ["PAYROLL_DRAFT_GCP_SECRET_NAME_PROD","other-secret"],
   ["PAYROLL_DRAFT_DATABASE_URL_PROD",""],
-  ["APP_ENV","development"]])("rejects invalid pin %s",([flag,value])=>{
+  ["APP_ENV","development"]])("rejects invalid pin %s",(flag,value)=>{
    off();vi.stubEnv(flag,value);
    expect(()=>createProdPayrollDraftPreflightPool(direct)).toThrow("PAYROLL_PROD_DRAFT_TLS_REJECTED");
   });
