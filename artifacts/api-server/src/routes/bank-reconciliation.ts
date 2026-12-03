@@ -3989,17 +3989,24 @@ export async function approveBankMutation(
     entryNumber = await nextApprovalEntryNumber(client, companyId, year);
     const reference = mutation.mutation_key ?? mutation.bank_reference ?? mutation.canonical_key ?? String(mutationId);
     const description = String(mutation.description ?? "").slice(0, 200);
-    const inserted = await client.query<{ id: number; entry_number: string }>(
+    const inserted = await client.query<{ id: number; entry_number: string; company_id: number | null }>(
       `insert into public.accounting_entries
         (entry_number, journal_id, date, ref, description, status, source, source_id,
          total_debit, total_credit, created_by_id, company_id)
        values ($1, $2, $3, $4, $5, 'draft', 'bank_reconciliation', $6,
                $7, $7, $8, $9)
-       returning id, entry_number`,
+       returning id, entry_number, company_id`,
       [entryNumber, journal.id, txDate, reference, description, mutationId, amount, actor.email, companyId],
     );
     const insertedEntry = inserted.rows[0];
-    if (!insertedEntry) throw new Error("Jurnal gagal dibuat.");
+    if (!insertedEntry || insertedEntry.company_id == null
+      || !Number.isSafeInteger(insertedEntry.company_id) || insertedEntry.company_id <= 0) {
+      throw new ApprovalError("Jurnal tidak memiliki company_id yang valid; approval diblokir.", 409, "JOURNAL_COMPANY_INVALID");
+    }
+    if (insertedEntry.company_id !== companyId) {
+      throw new ApprovalError("Company jurnal tidak sesuai dengan mutasi bank; approval diblokir.", 409, "JOURNAL_COMPANY_MISMATCH");
+    }
+    const entryCompanyId = insertedEntry.company_id;
     entryId = insertedEntry.id;
     entryNumber = insertedEntry.entry_number;
 
@@ -4011,16 +4018,16 @@ export async function approveBankMutation(
     if (direction === "IN") {
       await client.query(
         `insert into public.accounting_entry_lines
-          (entry_id, account_id, debit, credit, description)
-         values ($1, $2, $3, 0, $4), ($1, $5, 0, $3, $4)`,
-        [entryId, bankCoaId, amount, lineDescription, contra.id],
+          (entry_id, account_id, debit, credit, description, company_id)
+         values ($1, $2, $3, 0, $4, $6), ($1, $5, 0, $3, $4, $6)`,
+        [entryId, bankCoaId, amount, lineDescription, contra.id, entryCompanyId],
       );
     } else {
       await client.query(
         `insert into public.accounting_entry_lines
-          (entry_id, account_id, debit, credit, description)
-         values ($1, $2, $3, 0, $4), ($1, $5, 0, $3, $4)`,
-        [entryId, contra.id, amount, lineDescription, bankCoaId],
+          (entry_id, account_id, debit, credit, description, company_id)
+         values ($1, $2, $3, 0, $4, $6), ($1, $5, 0, $3, $4, $6)`,
+        [entryId, contra.id, amount, lineDescription, bankCoaId, entryCompanyId],
       );
     }
   }
@@ -9215,30 +9222,39 @@ export async function allocateVendorInvoiceBankBatch(
       throw new ApprovalError("Jurnal pembayaran vendor tidak balance", 422, "UNBALANCED_JOURNAL");
     }
 
-    const entryResult = await client.query<{ id: number }>(
+    const entryResult = await client.query<{ id: number; company_id: number | null }>(
       `insert into public.accounting_entries
         (entry_number, journal_id, date, ref, description, status, source, source_id,
          total_debit, total_credit, created_by_id, company_id)
        values ($1, $2, $3, $4, $5, 'draft', 'bank_reconciliation', $6,
                $7, $8, $9, $10)
-       returning id`,
+       returning id, company_id`,
       [entryNumber, journalId, txDate, reference, description, mutationId, totalDebit, totalCredit, actor.email, companyId],
     );
-    const entryId = entryResult.rows[0]?.id;
+    const insertedEntry = entryResult.rows[0];
+    if (!insertedEntry || insertedEntry.company_id == null
+      || !Number.isSafeInteger(insertedEntry.company_id) || insertedEntry.company_id <= 0) {
+      throw new ApprovalError("Jurnal tidak memiliki company_id yang valid; approval diblokir.", 409, "JOURNAL_COMPANY_INVALID");
+    }
+    if (insertedEntry.company_id !== companyId) {
+      throw new ApprovalError("Company jurnal tidak sesuai dengan mutasi bank; approval diblokir.", 409, "JOURNAL_COMPANY_MISMATCH");
+    }
+    const entryCompanyId = insertedEntry.company_id;
+    const entryId = insertedEntry.id;
     if (!entryId) throw new Error("Jurnal pembayaran vendor gagal dibuat");
 
     for (const allocation of allocations) {
       await client.query(
-        `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description)
-         values ($1, $2, $3, 0, $4)`,
-        [entryId, apAccount.id, allocation.grossAmount, `Pembayaran invoice vendor ${allocation.vendor_invoice_ref ?? allocation.invoice_number}`.slice(0, 200)],
+        `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description, company_id)
+         values ($1, $2, $3, 0, $4, $5)`,
+        [entryId, apAccount.id, allocation.grossAmount, `Pembayaran invoice vendor ${allocation.vendor_invoice_ref ?? allocation.invoice_number}`.slice(0, 200), entryCompanyId],
       );
     }
     if (wrongTransferAccount && wrongTransferAmount > 0.01) {
       await client.query(
-        `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description)
-         values ($1, $2, $3, 0, $4)`,
-        [entryId, wrongTransferAccount.id, wrongTransferAmount, `Kelebihan transfer — ${wrongTransferAccount.code} ${wrongTransferAccount.name}`.slice(0, 200)],
+        `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description, company_id)
+         values ($1, $2, $3, 0, $4, $5)`,
+        [entryId, wrongTransferAccount.id, wrongTransferAmount, `Kelebihan transfer — ${wrongTransferAccount.code} ${wrongTransferAccount.name}`.slice(0, 200), entryCompanyId],
       );
     }
     const liabilityCredits = new Map<number, number>();
@@ -9249,15 +9265,15 @@ export async function allocateVendorInvoiceBankBatch(
     }
     for (const [accountId, amount] of liabilityCredits) {
       await client.query(
-        `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description)
-         values ($1, $2, 0, $3, 'Hutang PPh — matching invoice vendor')`,
-        [entryId, accountId, amount],
+        `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description, company_id)
+         values ($1, $2, 0, $3, 'Hutang PPh — matching invoice vendor', $4)`,
+        [entryId, accountId, amount, entryCompanyId],
       );
     }
     await client.query(
-      `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description)
-       values ($1, $2, 0, $3, $4)`,
-      [entryId, bankAccount.id, mutationAmount, description],
+      `insert into public.accounting_entry_lines (entry_id, account_id, debit, credit, description, company_id)
+       values ($1, $2, 0, $3, $4, $5)`,
+      [entryId, bankAccount.id, mutationAmount, description, entryCompanyId],
     );
 
     const groupResult = await client.query<{ id: number }>(

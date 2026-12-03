@@ -161,9 +161,9 @@ create unique index if not exists accounting_entries_source_uniq
   on public.accounting_entries(source, source_id)
   where source <> 'manual' and source_id is not null;
 alter table public.accounting_entry_lines add column if not exists description text;
--- Match lib/db/src/schema/accounting.ts: line tenancy comes from its parent
--- journal and COA. Do not retain the invented company_id from the old fixture.
-alter table public.accounting_entry_lines drop column if exists company_id;
+-- Match the nullable integer company_id in the application schema. New bank
+-- lines inherit the persisted header company; legacy rows may remain NULL.
+alter table public.accounting_entry_lines add column if not exists company_id integer;
 
 create table if not exists public.vendor_invoice_line_taxes (
   id serial primary key, company_id integer not null,
