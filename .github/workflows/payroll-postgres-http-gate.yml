@@ -5,6 +5,8 @@ on:
     branches: [main, develop, "dev/ai-task-kasbon-main-0a7a0fc7"]
     paths:
       - 'artifacts/api-server/src/routes/payroll*'
+      - 'artifacts/api-server/src/routes/bank-reconciliation.ts'
+      - 'artifacts/api-server/src/__tests__/kasbon-canonical-posting-disposable.test.ts'
       - 'artifacts/api-server/src/lib/accounting.ts'
       - 'lib/db/src/schema/accounting.ts'
       - 'lib/db/src/schema/companies.ts'

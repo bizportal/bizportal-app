@@ -35,6 +35,9 @@ These tests use the guarded, disposable localhost PostgreSQL service. No bank
 transfer, live Payroll payment, or live journal correction is part of them.
 The existing Release Gate runs the fixture as part of its mandatory five-suite
 PostgreSQL step; the Payroll Gate remains required before DEV deployment.
+The Payroll Gate path filter now includes the direct bank writer and its
+canonical PostgreSQL fixture, so these downstream Payroll changes also trigger
+the full gate automatically.
 
 On 3 December 2026, the strengthened 18-employee scenario was first run against
 the unchanged PR #404 source on PostgreSQL 17.12. Its existing money and payment
