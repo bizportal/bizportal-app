@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
-import {createProdPayrollDraftPool} from "@workspace/db";
+import {createProdPayrollDraftPool,createProdPayrollDraftPreflightPool} from "@workspace/db";
 import type {PoolConfig} from "pg";
 const project="nzdweipzckfszczzqtuw",role="bizportal_payroll_prod_login";
 const host="db."+project+".supabase.co",pooler="aws-0-ap-southeast-2.pooler.supabase.com";
@@ -40,4 +40,50 @@ describe("existing production draft login strict TLS, without connecting",()=>{
  ])("rejects inappropriate environment %s",(k,v)=>{
   vi.stubEnv(k,v);expect(()=>createProdPayrollDraftPool(direct)).toThrow(/^PAYROLL_PROD_DRAFT_TLS_REJECTED$/);
  });
+});
+
+
+describe("default-OFF production Draft preflight never opens writers",()=>{
+ const off=()=>{for(const key of [
+  "PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED",
+  "PAYROLL_PROD_DRAFT_ENABLED","PAYROLL_PROD_SETUP_APPLY_ENABLED",
+  "PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED","PAYROLL_PROD_ATOMIC_POSTING_ENABLED",
+  "PAYROLL_PROD_APPROVAL_ENABLED","PAYROLL_PROD_PAYMENT_ENABLED",
+ ])vi.stubEnv(key,"false");
+ vi.stubEnv("PAYROLL_DRAFT_GCP_PROJECT_ID_PROD","secret-504012");
+ vi.stubEnv("PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED","true");};
+ it.each([[direct,host,role],[pooled,pooler,role+"."+project]])("pins TLS and restricted role for preflight %#",async(raw,target,login)=>{
+  off();const p=createProdPayrollDraftPreflightPool(raw);
+  try{
+   const internal=p as unknown as Internals,cfg=new internal.Client(internal.options).connectionParameters;
+   expect(cfg.host).toBe(target);expect(cfg.user).toBe(login);
+   expect(cfg.ssl).toMatchObject({rejectUnauthorized:true,servername:target});
+   expect((cfg.ssl as Tls).ca).toContain("BEGIN CERTIFICATE");
+   expect(p.totalCount).toBe(0);expect(internal.options.max).toBe(1);
+  }finally{await p.end();}
+ });
+ it("is disabled by default",()=>{
+  off();vi.stubEnv("PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED",undefined);
+  expect(()=>createProdPayrollDraftPreflightPool(direct)).toThrow("PAYROLL_PROD_DRAFT_TLS_REJECTED");
+ });
+ it.each(["PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED",
+  "PAYROLL_PROD_DRAFT_ENABLED","PAYROLL_PROD_SETUP_APPLY_ENABLED",
+  "PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED","PAYROLL_PROD_ATOMIC_POSTING_ENABLED",
+  "PAYROLL_PROD_APPROVAL_ENABLED","PAYROLL_PROD_PAYMENT_ENABLED"])
+  ("rejects simultaneously enabled writer flag %s",flag=>{
+   off();vi.stubEnv(flag,"true");
+   expect(()=>createProdPayrollDraftPreflightPool(direct)).toThrow("PAYROLL_PROD_DRAFT_TLS_REJECTED");
+  });
+ it.each([["PAYROLL_DRAFT_GCP_PROJECT_ID_PROD","other-project"],
+  ["PAYROLL_DRAFT_GCP_SECRET_NAME_PROD","other-secret"],
+  ["PAYROLL_DRAFT_DATABASE_URL_PROD",""],
+  ["APP_ENV","development"]])("rejects invalid pin %s",([flag,value])=>{
+   off();vi.stubEnv(flag,value);
+   expect(()=>createProdPayrollDraftPreflightPool(direct)).toThrow("PAYROLL_PROD_DRAFT_TLS_REJECTED");
+  });
+ it.each([direct.replace(role,"postgres"),direct.replace(project,"xssrfshdrtdfupgqwfdw"),
+  direct.replace("verify-full","require"),pooled.replace(":5432",":6543")])
+  ("rejects unsafe DSN for preflight %#",raw=>{
+   off();expect(()=>createProdPayrollDraftPreflightPool(raw)).toThrow("PAYROLL_PROD_DRAFT_TLS_REJECTED");
+  });
 });
