@@ -10,6 +10,7 @@ import { createPayrollFinancialPeriodRouter } from "./payroll-financial-period-h
 import { getPayrollPool, payrollScopedQuery, setPayrollCompanyScope, payrollDedicatedEnabled } from "./payroll-db";
 import { authorizePayrollCompany } from "./payroll-access";
 import { registerPayrollSetupReadinessRoutes } from "./payroll-setup-readiness";
+import { registerPayrollProdOwnerOverviewRoutes } from "./payroll-prod-owner-overview";
 import { registerEffectiveSetupPreviewRoutes, canPreviewEffectiveSetup, payrollPreviewAvailability } from "./payroll-setup-effective-routes";
 import { registerPayrollProdConnectionPreflightRoutes } from "./payroll-prod-connection-preflight";
 import {registerStandalonePayrollComponents,canReviewDevPayrollComponents,canWriteDevPayrollComponents} from "./payroll-standalone-components";
@@ -90,6 +91,7 @@ router.use("/payroll", authorize);
 registerPayrollAttendanceRoutes(router);
 // Stage-one PROD readiness: aggregate-only, default OFF; no payroll writers.
 registerPayrollSetupReadinessRoutes(router);
+registerPayrollProdOwnerOverviewRoutes(router);
 registerEffectiveSetupPreviewRoutes(router);
 registerStandalonePayrollComponents(router);
 registerPayrollBulkSetupRoutes(router);
