@@ -14,7 +14,10 @@ type AccountingReadRequest = Request & { accountingUser?: DevAuthUser };
 
 router.use(async (request, response, next) => {
   try {
-    const user = isDevelopmentEnvironment()
+    // Match the signed-OTP session used by the primary Accounting router.
+    // A legacy DEV session is permitted only when signed OTP is disabled.
+    const user = isDevelopmentEnvironment() &&
+      process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV !== "true"
       ? getDevSession(request)
       : (() => {
           const session = getProductionSession(request);
@@ -27,7 +30,7 @@ router.use(async (request, response, next) => {
       response.status(401).json({ error: "Unauthorized" });
       return;
     }
-    if (!role || !["admin", "owner", "finance", "accounting"].includes(role)) {
+    if (!role || !["admin", "owner", "super_admin", "finance", "accounting"].includes(role)) {
       response.status(403).json({ error: "Forbidden" });
       return;
     }
