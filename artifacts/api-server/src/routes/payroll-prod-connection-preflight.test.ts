@@ -103,7 +103,7 @@ describe("legacy Payroll PROD connection-preflight parity (read-only)",()=>{
     vi.stubEnv("PAYROLL_PROD_HTTP_ENABLED","true");
     vi.stubEnv("PAYROLL_PROD_DRAFT_ENABLED","true");
     const res=await get();expect(res.status).toBe(200);
-    const payload=await res.json();
+    const payload=await res.json() as {draftStartup:unknown};
     expect(payload.draftStartup).toMatchObject({
       state:"blocked",reasonCode:"WRITER_GATES_ACTIVE",
       blockedFlags:["PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_DRAFT_ENABLED"],
