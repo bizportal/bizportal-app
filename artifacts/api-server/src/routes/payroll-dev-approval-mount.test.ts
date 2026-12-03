@@ -5,6 +5,7 @@ import {createServer,type Server} from "node:http";
 const state=vi.hoisted(()=>({signed:false,role:"super_admin",read:0,write:0}));
 vi.mock("./dev-auth",()=>({
   isDevelopmentEnvironment:()=>process.env.APP_ENV==="development",
+  isSignedOtpDevEnabled:()=>false,
   getProductionSession:()=>state.signed?{id:"fixture",email:"fixture@example.invalid",issuedAt:1,expiresAt:Date.now()+60000}:null,
   getProductionUser:async()=>({id:"fixture",email:"fixture@example.invalid",role:state.role,companyId:1}),
   getDevSession:()=>({id:"legacy",email:"legacy@example.invalid",role:state.role,companyId:1}),
