@@ -21,6 +21,7 @@ const WRITER_GATES=[
 type BlockReason="WRONG_ENV"|"FLAG_OFF"|"SECRET_NAME_PIN_INVALID"|
  "SECRET_PROJECT_PIN_INVALID"|"DIRECT_URL_FORBIDDEN"|"WRITER_GATES_ACTIVE";
 type State="off"|"blocked"|"not_run"|"running"|"passed"|"failed";
+type DirectAuthProbe="not_checked"|"passed"|"auth_failed"|"unavailable";
 export type ProdPayrollDraftPreflightStatus=Readonly<{
  state:State;
  reasonCode?:BlockReason;
@@ -28,6 +29,7 @@ export type ProdPayrollDraftPreflightStatus=Readonly<{
  checkedAt?:string;
  stage?:PayrollStartupStage;
  reason?:PayrollStartupReason;
+ directAuthProbe?:DirectAuthProbe;
 }>;
 
 let lastResult:ProdPayrollDraftPreflightStatus|null=null;
@@ -63,6 +65,8 @@ export function recordProdDraftPreflightStarted():void{
 export function recordProdDraftPreflightPassed():void{
  lastResult={state:"passed",checkedAt:new Date().toISOString()};
 }
-export function recordProdDraftPreflightFailed(stage:PayrollStartupStage,reason:PayrollStartupReason):void{
- lastResult={state:"failed",stage,reason,checkedAt:new Date().toISOString()};
+export function recordProdDraftPreflightFailed(
+ stage:PayrollStartupStage,reason:PayrollStartupReason,directAuthProbe:DirectAuthProbe="not_checked",
+):void{
+ lastResult={state:"failed",stage,reason,directAuthProbe,checkedAt:new Date().toISOString()};
 }
