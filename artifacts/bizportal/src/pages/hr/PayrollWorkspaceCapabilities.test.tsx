@@ -9,6 +9,7 @@ vi.mock("@/contexts/CompanyContext",()=>({useCompany:()=>({
  activeCompany:{companyName:"Fixture company "+state.company},activeCompanyId:state.company,isConsolidated:false,isLoading:false,
 })}));
 vi.mock("./PayrollSetupPreview",()=>({PayrollSetupPreview:()=>null}));
+vi.mock("./PayrollOwnerOverview",()=>({PayrollOwnerOverview:()=>null}));
 vi.mock("./PayrollLegacySalaryComparison",()=>({PayrollLegacySalaryComparison:()=>null}));
 vi.mock("./PayrollDailySourceReference",()=>({PayrollDailySourceReference:()=>null}));
 vi.mock("./payroll-components",()=>({default:()=>null}));
