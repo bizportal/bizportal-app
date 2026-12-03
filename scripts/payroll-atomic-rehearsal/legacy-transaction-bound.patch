@@ -12,7 +12,16 @@
 +      // Migrations cannot self-heal through an unrelated connection while
 +      // a caller transaction is already aborted.
 +      if (client !== db && pgCode === "22P02") throw insertErr;
-@@ -712,0 +721,21 @@
+@@ -702,7 +711,8 @@
+ 
+   await client.insert(accountingEntryLinesTable).values(
+     input.lines.map((l) => ({
+       entryId: entry!.id,
++      companyId: requireAccountingCompanyId(entry!.companyId),
+       accountId: l.accountId,
+       description: l.description ?? null,
+       debit: String(round2(Number(l.debit) || 0)),
+@@ -712,0 +722,21 @@
 +  if (client !== db) {
 +    // Real DEV immutable-journal guards reject ALL updates after posting.
 +    // Finish caller-transaction metadata while the newly created entry is
@@ -34,7 +43,7 @@
 +    if (metadataRows.length !== 1) throw new Error("JOURNAL_DRAFT_METADATA_NOT_FINALIZED");
 +  }
 +
-@@ -723,14 +752,52 @@
+@@ -723,14 +753,52 @@
 -  // Emit POST ledger event without awaiting it. It intentionally uses global
 -  // db rather than the caller's transaction client so an audit-event failure
 -  // cannot poison the posting transaction. This is important when a governed
@@ -101,7 +110,7 @@
 +    const previousEntryId = (source === "reversal" && typeof sourceId === "number") ? sourceId : null;
 +    const checksumPayload = JSON.stringify({
 +      entryNumber: entry.entryNumber,
-@@ -739,42 +806,30 @@
+@@ -739,42 +807,30 @@
 -      totalDebit:  Number(entry!.totalDebit),
 -      totalCredit: Number(entry!.totalCredit),
 -    },
