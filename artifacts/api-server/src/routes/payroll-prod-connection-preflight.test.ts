@@ -79,6 +79,7 @@ describe("legacy Payroll PROD connection-preflight parity (read-only)",()=>{
     expect(payload).toMatchObject({
       ready:true,readOnly:true,connectionMode:"BIZPORTAL_SHARED_ROLE_SCOPED_READ_ONLY",
       dedicatedConnectionVerified:false,sharedRoleScopedVerified:true,
+      draftStartup:{state:"off"},
       companyScopeVerified:true,roleVerified:true,canPay:false,canPostJournal:false,canApprove:false,canWriteKasbon:false,
     });
     expect(state.scopedCalls).toHaveLength(1);
@@ -93,6 +94,28 @@ describe("legacy Payroll PROD connection-preflight parity (read-only)",()=>{
     expect((await get()).status).toBe(200);
     expect(state.ownerQueries).toBe(1);
     expect(state.scopedCalls).toHaveLength(1);
+  });
+  it("reveals only safe current flag blockers to authenticated Super Admin",async()=>{
+    state.role="super_admin";state.ready=true;
+    vi.stubEnv("PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED","true");
+    vi.stubEnv("PAYROLL_DRAFT_GCP_SECRET_NAME_PROD","bizportal-payroll-draft-prod");
+    vi.stubEnv("PAYROLL_DRAFT_GCP_PROJECT_ID_PROD","secret-504012");
+    vi.stubEnv("PAYROLL_PROD_HTTP_ENABLED","true");
+    vi.stubEnv("PAYROLL_PROD_DRAFT_ENABLED","true");
+    const res=await get();expect(res.status).toBe(200);
+    const payload=await res.json();
+    expect(payload.draftStartup).toMatchObject({
+      state:"blocked",reasonCode:"WRITER_GATES_ACTIVE",
+      blockedFlags:["PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_DRAFT_ENABLED"],
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/postgresql:|private_key|secret_payload/i);
+  });
+  it("does not expose flag status to unauthorized users",async()=>{
+    state.ready=true;state.role="staff";
+    vi.stubEnv("PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED","true");
+    vi.stubEnv("PAYROLL_PROD_DRAFT_ENABLED","true");
+    const res=await get();expect(res.status).toBe(403);
+    expect(await res.text()).not.toMatch(/PAYROLL_PROD_DRAFT_ENABLED|draftStartup/i);
   });
   it("redacts raw DB errors and does not claim readiness",async()=>{
     state.role="super_admin";state.ready=true;state.throwError=true;
