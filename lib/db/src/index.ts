@@ -6,7 +6,7 @@ import { payrollDedicatedConnectionConfig, type DevPayrollDirectRole } from "./p
 
 import { payrollProdSettlementConnectionConfig } from "./payroll-prod-settlement-tls";
 import { payrollProdApprovalConnectionConfig } from "./payroll-prod-approval-tls";
-import { payrollProdDraftConnectionConfig } from "./payroll-prod-draft-tls";
+import { payrollProdDraftConnectionConfig, payrollProdDraftPreflightConnectionConfig } from "./payroll-prod-draft-tls";
 
 const { Pool } = pg;
 
@@ -133,6 +133,16 @@ export function createProdPayrollDraftPool(connectionString: unknown): InstanceT
     ...payrollProdDraftConnectionConfig(connectionString, process.env),
     application_name: "bizportal-payroll-draft-prod",
     max: 2, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 8_000, query_timeout: 25_000,
+  });
+}
+
+/** One connection maximum; used solely by a one-shot READ ONLY / ROLLBACK
+ * startup check. Never returned to an HTTP route or a financial writer. */
+export function createProdPayrollDraftPreflightPool(connectionString: unknown): InstanceType<typeof Pool> {
+  return new Pool({
+    ...payrollProdDraftPreflightConnectionConfig(connectionString, process.env),
+    application_name: "bizportal-payroll-draft-preflight-prod",
+    max: 1, idleTimeoutMillis: 2_000, connectionTimeoutMillis: 8_000, query_timeout: 15_000,
   });
 }
 
