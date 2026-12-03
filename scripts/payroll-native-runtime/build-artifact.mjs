@@ -25,6 +25,41 @@ const sourceLib='artifacts/api-server/src/lib';
 const accountingPath=sourceLib+'/accounting.ts';
 const payrollPath=sourceLib+'/payroll/PayrollJournalService.ts';
 const currencyPath=sourceLib+'/currencyTolerance.ts';
+const schemaPath='lib/db/src/schema/accounting.ts';
+const patchPath='scripts/payroll-atomic-rehearsal/legacy-transaction-bound.patch';
+
+// PROD remains the existing independently pinned release. A DEV schema or
+// writer change must not silently promote new financial code into that profile.
+// Keep the original module identity below so these exact frozen inputs reproduce
+// the original bytes; the manifest records the bytes actually loaded.
+function productionReleaseInputs(){
+ const directory=here+'/production-v1';
+ const provenance=JSON.parse(read(directory+'/provenance.json'));
+ if(provenance.format!=='payroll-frozen-production-inputs-v1' ||
+    provenance.sourceRepository!=='bizportal/bizportal-app' ||
+    !/^[0-9a-f]{40}$/.test(provenance.sourceCommit))
+  throw Error('NATIVE_PRODUCTION_PROVENANCE_REJECTED');
+ const frozenFiles={
+  [schemaPath]:'accounting-schema.ts',
+  [patchPath]:'legacy-transaction-bound.patch',
+ };
+ const bytes={},inputs={};
+ for(const [original,file] of Object.entries(frozenFiles)){
+  bytes[original]=read(directory+'/'+file);
+  const actual=sha(bytes[original]);
+  if(actual!==provenance.frozenInputSha256?.[original])
+   throw Error('NATIVE_PRODUCTION_FROZEN_INPUT_MISMATCH:'+original);
+  inputs[original]={path:'scripts/payroll-native-runtime/production-v1/'+file,sha256:actual};
+ }
+ for(const original of ['lib/db/src/schema/companies.ts','pnpm-lock.yaml']){
+  const actual=sha(read(root+'/'+original));
+  if(actual!==provenance.canonicalInputSha256?.[original])
+   throw Error('NATIVE_PRODUCTION_CANONICAL_INPUT_MISMATCH:'+original);
+  inputs[original]={path:original,sha256:actual};
+ }
+ return {bytes,metadata:{kind:'frozen-production-release',sourceRepository:provenance.sourceRepository,
+  sourceCommit:provenance.sourceCommit,inputs}};
+}
 function parsed(source,name){return ts.createSourceFile(name,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);}
 function selectFunctions(source,names){
  const tree=parsed(source,'accounting.ts');
@@ -58,6 +93,7 @@ export const logger=Object.freeze({info:()=>report('info'),warn:()=>report('warn
 export async function buildNativePayrollArtifact(legacyRoot,profile='development'){
  if(!['development','production'].includes(profile))throw Error('NATIVE_PROFILE_REJECTED');
  if(!legacyRoot||!path.isAbsolute(legacyRoot))throw Error('EXPLICIT_LEGACY_SOURCE_REQUIRED');
+ const productionInputs=profile==='production'?productionReleaseInputs():null;
  const stage=fs.mkdtempSync(path.join(os.tmpdir(),'payroll-runtime-native-'));
  const sourceHashes={...contract.sourceSha256,...contract.dependencySha256};
  try {
@@ -66,7 +102,7 @@ export async function buildNativePayrollArtifact(legacyRoot,profile='development
    if(sha(bytes)!==expected)throw Error('NATIVE_SOURCE_HASH_MISMATCH:'+rel);
    const target=path.join(stage,rel);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
   }
-  const patchBytes=read(root+'/scripts/payroll-atomic-rehearsal/legacy-transaction-bound.patch');
+  const patchBytes=productionInputs?.bytes[patchPath]??read(root+'/'+patchPath);
   const patchFile=path.join(stage,'transaction.patch');fs.writeFileSync(patchFile,patchBytes,{mode:0o600});
   execFileSync('patch',['--batch','--fuzz=0','-p1','-i',patchFile],{cwd:stage,stdio:'pipe'});
   const accounting=read(path.join(stage,accountingPath)).toString('utf8');
@@ -75,7 +111,7 @@ export async function buildNativePayrollArtifact(legacyRoot,profile='development
   const nativeFunctions=selectFunctions(accounting,['requireAccountingCompanyId','postLedgerEvent','round2','_nextEntryNumber','_postEntryCore','postEntryWithClient']);
   const requireJournal=selectFunctions(payroll,['requireJournal']);
   const method=payrollMethod(payroll);
-  const schemaFile=root+'/lib/db/src/schema/accounting.ts';
+  const schemaFile=root+'/'+schemaPath;
   const schemaImport=JSON.stringify(schemaFile);
   const accountingModule=`import {accountingEntriesTable,accountingEntryLinesTable} from ${schemaImport};
 import {eq,sql} from 'drizzle-orm'; import {createHash} from 'node:crypto';
@@ -106,6 +142,10 @@ export const PayrollJournalService=Object.freeze({transactionalAccrualVersion:na
    write:false,metafile:true,logLevel:'silent',minify:false,sourcemap:false,legalComments:'none',
    nodePaths:[api+'/node_modules',root+'/node_modules'],
    plugins:[{name:'explicit-accrual-only-runtime',setup(b){
+    if(productionInputs)b.onLoad({filter:/\/schema\/accounting\.ts$/,namespace:'file'},args=>{
+     if(args.path!==schemaFile)return null;
+     return {contents:productionInputs.bytes[schemaPath].toString('utf8'),loader:'ts',resolveDir:path.dirname(schemaFile)};
+    });
     b.onResolve({filter:/.*/},args=>{
      if(Object.hasOwn(modules,args.path))return {path:args.path,namespace:'native-accrual'};
      if(args.path==='node:crypto')return {path:args.path,external:true};
@@ -127,7 +167,7 @@ export const PayrollJournalService=Object.freeze({transactionalAccrualVersion:na
    if(name.startsWith('native-accrual:'))continue;
    const abs=path.resolve(root,name);
    if(!abs.startsWith(root+path.sep))throw Error('NATIVE_BUILD_INPUT_ESCAPES_WORKTREE');
-   canonicalInputs[name]=sha(read(abs));
+   canonicalInputs[name]=sha(productionInputs&&abs===schemaFile?productionInputs.bytes[schemaPath]:read(abs));
   }
   const manifest={format:'payroll-native-accrual-artifact-v1',artifact:'native-accrual.mjs',sha256:sha(bytes),bytes:bytes.length,
    sourceHashes,patchSha256:sha(patchBytes),patchedAccountingSha256:sha(accounting),patchedPayrollSha256:sha(payroll),
@@ -135,6 +175,7 @@ export const PayrollJournalService=Object.freeze({transactionalAccrualVersion:na
    generatedAdapterSha256:sha(entry+accountingModule+boundaries),
    lockfileSha256:sha(read(root+'/pnpm-lock.yaml')),builderSha256:sha(read(fileURLToPath(import.meta.url))),esbuildVersion,typescriptVersion:ts.version,
    imports:output.imports,exports:output.exports,canonicalInputs,
+   profileInputs:productionInputs?.metadata??{kind:'current-development-worktree'},
    financialBodies:'verbatim-AST-slices-of-pinned-patched-source',globalCapabilities:'throw-only',profile,
    liveDatabaseUsed:false,productionActivated:false};
   return {bytes,manifest};

@@ -624,6 +624,7 @@ export const insertEntrySchema = createInsertSchema(accountingEntriesTable).omit
 export const insertEntryLineSchema = createInsertSchema(accountingEntryLinesTable).omit({
   id: true,
   entryId: true,
+  companyId: true,
 });
 
 export type Company = typeof companiesTable.$inferSelect;

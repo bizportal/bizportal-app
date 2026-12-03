@@ -17,8 +17,10 @@ copying source to a temporary build directory, applies the already-tested
 select the existing functions and `postAccrualJournal` method verbatim. The SQL,
 amount calculation, checksum, audit and outbox logic remain the pinned patched
 source. Other payroll/payment/closing functions are not exported or copied into
-the runtime entrypoint. The real accounting schema and Drizzle dependencies are
-bundled from the locked canonical worktree.
+the runtime entrypoint. The DEV accounting schema and Drizzle dependencies are
+bundled from the locked canonical worktree. The existing production release uses
+the explicit frozen inputs described below so DEV changes cannot silently
+promote a different production artifact.
 
 The runtime adapter requires an explicit caller transaction and refuses any
 attempt to use the old global database, auto-migration, background notification
@@ -38,6 +40,37 @@ Build (explicit source and destination; fails instead of overwriting files):
 node scripts/payroll-native-runtime/build-artifact.mjs /absolute/pinned/source /absolute/release-output
 node scripts/payroll-native-runtime/verify-build.mjs /absolute/pinned/source
 ```
+
+## Frozen production release inputs
+
+The production profile continues to reproduce the previously pinned native
+artifact with SHA256
+`3517da378f41cc7d583f0979db26dffc107a880eefd775f5f15f4359e591f279`.
+Its release pin, runtime configuration, activation gates and database remain
+unchanged. DEV's journal-line `company_id` correction is not promoted into this
+production release.
+
+`production-v1/` stores the exact accounting schema and native transaction patch
+from commit `3f4799fb0137ae64fc24e58bb3939ae58c1cdae8` of this repository, with
+their SHA256 provenance. The builder verifies both snapshots, the unchanged
+company schema dependency and the frozen lockfile before using production
+inputs. It still verifies all five original upstream financial source files.
+Production keeps the original schema module identity during bundling so the
+existing artifact bytes can be reproduced exactly. The manifest identifies the
+frozen source file paths and records the hashes of the bytes actually loaded;
+it does not attribute the current DEV schema to the production artifact.
+
+DEV continues to build from the current worktree schema and transaction patch.
+Production deliberately retains its original behavior, including its prior
+journal-line ownership behavior. A future production correction requires an
+explicit reviewed release; this frozen profile does not authorize that rollout.
+
+`verify-build.mjs` builds both profiles twice. It checks the production result
+against the independent, unchanged release pin and rejects modified snapshot,
+company-schema, lockfile and original source inputs in isolated negative
+fixtures. `package-hostinger.mjs` retains its exact-byte comparison and the
+verified-byte runtime loader retains its independent configured pin. Replacing
+the expected digest with the generated manifest digest is not permitted.
 
 ## Verified-byte loader and startup
 

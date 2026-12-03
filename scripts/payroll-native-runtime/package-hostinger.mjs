@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// Release pin for the reproducible mapped-deduction native artifact.
+// Release pin for the reproducible company-scoped native artifact.
 // Independently recorded by the packaged PostgreSQL/integrity rehearsal in
-// scripts/payroll-other-deductions/README.md. The builder still verifies
+// scripts/payroll-company-identity/README.md. The builder still verifies
 // source provenance and exact bytes; never derive the expected digest from
 // the artifact or a manifest supplied beside the artifact.
 export const DEV_NATIVE_RELEASE_SHA256 =
-  "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972";
+  "6eb65bc8f90562f3536787bc198b4c38ac090d23247377f1b52c61d071799ef3";
 
 export const PROD_NATIVE_RELEASE_SHA256 =
   "3517da378f41cc7d583f0979db26dffc107a880eefd775f5f15f4359e591f279";

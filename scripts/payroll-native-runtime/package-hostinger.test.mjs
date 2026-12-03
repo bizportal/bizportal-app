@@ -30,7 +30,7 @@ test("DEV rejects a wrong release pin before acquiring source or writing files",
 
 test("Hostinger DEV release pin matches the verified Hostinger build artifact", () => {
   assert.equal(DEV_NATIVE_RELEASE_SHA256,
-    "5c4b8f6df052edce841f22c152d2a333d03f76f8bde3260be586ddaaafc41972");
+    "6eb65bc8f90562f3536787bc198b4c38ac090d23247377f1b52c61d071799ef3");
 });
 
 test("PROD packaging requires explicit opt-in and independent release pin", async () => {

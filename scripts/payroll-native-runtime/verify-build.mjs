@@ -3,14 +3,34 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {buildNativePayrollArtifact} from './build-artifact.mjs';
+import {PROD_NATIVE_RELEASE_SHA256} from './package-hostinger.mjs';
 const legacy=process.argv[2];
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 let passed=0;
 const ok=name=>{passed++;console.log('PASS NATIVE_PACKAGE',name);};
 const first=await buildNativePayrollArtifact(legacy);
 const second=await buildNativePayrollArtifact(legacy);
 assert.equal(first.manifest.sha256,second.manifest.sha256);
 assert.deepEqual(first.bytes,second.bytes);ok('same pinned inputs produce identical self-contained bytes');
+const production=await buildNativePayrollArtifact(legacy,'production');
+const productionAgain=await buildNativePayrollArtifact(legacy,'production');
+// An independently recorded release pin, never the builder's own manifest,
+// decides whether the frozen profile still reproduces the existing release.
+assert.equal(PROD_NATIVE_RELEASE_SHA256,'3517da378f41cc7d583f0979db26dffc107a880eefd775f5f15f4359e591f279');
+assert.equal(production.manifest.sha256,PROD_NATIVE_RELEASE_SHA256);
+assert.deepEqual(production.bytes,productionAgain.bytes);
+assert.notEqual(first.manifest.sha256,production.manifest.sha256);
+ok('frozen production inputs reproduce the unchanged independent release pin twice');
+assert.equal(production.manifest.profileInputs.kind,'frozen-production-release');
+assert.equal(production.manifest.profileInputs.sourceCommit,'3f4799fb0137ae64fc24e58bb3939ae58c1cdae8');
+assert.equal(production.manifest.canonicalInputs['lib/db/src/schema/accounting.ts'],
+ 'ad3bc724b6c61ed9aee5d20bed220bc300fa745657e09efd2fb03fe183191744');
+assert.equal(production.manifest.patchSha256,
+ 'd7ab5fbadd1e8c9478842c941cc2e02cdfd6a0ecbf8a55b238d2729c5a043179');
+assert.equal(first.manifest.profileInputs.kind,'current-development-worktree');
+ok('profile manifest reports actual frozen production schema and patch inputs');
 assert.ok(first.manifest.imports.every(i=>i.external&&i.path==='node:crypto'));
 assert.deepEqual(first.manifest.exports,['PayrollJournalService','nativeArtifactContract']);
 assert.equal(first.manifest.financialBodies,'verbatim-AST-slices-of-pinned-patched-source');
@@ -52,7 +72,37 @@ try{
  const target=path.join(scratch,'artifacts/api-server/src/lib/accounting.ts');
  fs.appendFileSync(target,'\n// altered synthetic source\n');
  await assert.rejects(buildNativePayrollArtifact(scratch),/NATIVE_SOURCE_HASH_MISMATCH/);ok('changed legacy source rejected before artifact creation');
+ await assert.rejects(buildNativePayrollArtifact(scratch,'production'),/NATIVE_SOURCE_HASH_MISMATCH/);ok('frozen production profile still rejects changed legacy source');
  fs.unlinkSync(target);fs.symlinkSync(path.join(legacy,'artifacts/api-server/src/lib/accounting.ts'),target);
  await assert.rejects(buildNativePayrollArtifact(scratch),/NATIVE_SOURCE_FILE_REJECTED/);ok('source-file symlink rejected before copying');
+ await assert.rejects(buildNativePayrollArtifact(scratch,'production'),/NATIVE_SOURCE_FILE_REJECTED/);ok('frozen production profile still rejects source-file symlinks');
+
+ // Mutate only an isolated copy. The production builder must reject each
+ // stale/tampered release input before bundling; never alter the worktree.
+ const mirror=path.join(scratch,'release-input-negative');
+ const copy=rel=>{
+  const output=path.join(mirror,rel);fs.mkdirSync(path.dirname(output),{recursive:true});
+  fs.copyFileSync(path.join(root,rel),output);
+ };
+ for(const rel of ['package.json','artifacts/api-server/package.json',
+  'scripts/payroll-native-runtime/build-artifact.mjs','scripts/payroll-atomic-rehearsal/provenance.json',
+  'lib/db/src/schema/companies.ts','pnpm-lock.yaml'])copy(rel);
+ fs.cpSync(root+'/scripts/payroll-native-runtime/production-v1',mirror+'/scripts/payroll-native-runtime/production-v1',{recursive:true});
+ for(const rel of ['node_modules','artifacts/api-server/node_modules'])
+  fs.symlinkSync(path.join(root,rel),path.join(mirror,rel),'dir');
+ const isolated=await import(pathToFileURL(mirror+'/scripts/payroll-native-runtime/build-artifact.mjs').href);
+ for(const [rel,expected] of [
+  ['scripts/payroll-native-runtime/production-v1/accounting-schema.ts',/NATIVE_PRODUCTION_FROZEN_INPUT_MISMATCH/],
+  ['scripts/payroll-native-runtime/production-v1/legacy-transaction-bound.patch',/NATIVE_PRODUCTION_FROZEN_INPUT_MISMATCH/],
+  ['lib/db/src/schema/companies.ts',/NATIVE_PRODUCTION_CANONICAL_INPUT_MISMATCH/],
+  ['pnpm-lock.yaml',/NATIVE_PRODUCTION_CANONICAL_INPUT_MISMATCH/],
+ ]){
+  const file=path.join(mirror,rel),bytes=fs.readFileSync(file);
+  fs.appendFileSync(file,'\n');
+  await assert.rejects(isolated.buildNativePayrollArtifact(legacy,'production'),expected);
+  fs.writeFileSync(file,bytes);
+  ok('frozen production input drift rejected: '+rel);
+ }
 }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+console.log('FROZEN_PRODUCTION_BUILD_CHECKS_PASS','ARTIFACT_SHA256',production.manifest.sha256,'BYTES',production.bytes.length,'LIVE_DATABASE_USED',false);
 console.log('NATIVE_PACKAGE_BUILD_CHECKS_PASS',passed,'ARTIFACT_SHA256',first.manifest.sha256,'BYTES',first.bytes.length,'LIVE_DATABASE_USED',false);

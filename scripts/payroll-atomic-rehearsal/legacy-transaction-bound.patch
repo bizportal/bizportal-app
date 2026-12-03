@@ -12,8 +12,7 @@
 +      // Migrations cannot self-heal through an unrelated connection while
 +      // a caller transaction is already aborted.
 +      if (client !== db && pgCode === "22P02") throw insertErr;
-@@ -702,7 +711,8 @@
- 
+@@ -703,6 +711,7 @@
    await client.insert(accountingEntryLinesTable).values(
      input.lines.map((l) => ({
        entryId: entry!.id,
