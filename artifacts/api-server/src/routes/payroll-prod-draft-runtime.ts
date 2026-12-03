@@ -3,6 +3,7 @@ import type {Pool} from "pg";
 import {isProductionSessionSigningReady} from "./dev-auth";
 import {prodPayrollHttpEnabled,prodPayrollOtpAccount,PROD_PAYROLL_COMPANY_ID} from "./payroll-prod-otp-policy";
 import {PayrollStartupDiagnosticError,payrollStartupDiagnostic,type PayrollStartupStage} from "./payroll-startup-diagnostic";
+import {prodDraftPreflightGateClear,recordProdDraftPreflightStarted,recordProdDraftPreflightPassed,recordProdDraftPreflightFailed} from "./payroll-prod-draft-preflight-status";
 
 type Binding=Readonly<{pool:Pick<Pool,"connect">;key:string}>;
 type Decision<T>={commit:boolean;value:T};
@@ -19,16 +20,7 @@ export function prodPayrollDraftConfigured():boolean{
 
 /** Read-only probe has a distinct opt-in. Never turns on a Payroll writer. */
 export function prodPayrollDraftPreflightConfigured():boolean{
- return process.env.APP_ENV==="production"&&
-  process.env.PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED==="true"&&
-  process.env.PAYROLL_DRAFT_GCP_SECRET_NAME_PROD==="bizportal-payroll-draft-prod"&&
-  process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD==="secret-504012"&&
-  process.env.PAYROLL_DRAFT_DATABASE_URL_PROD===undefined&&
-  ["PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED",
-   "PAYROLL_PROD_DRAFT_ENABLED","PAYROLL_PROD_SETUP_APPLY_ENABLED",
-   "PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED","PAYROLL_PROD_ATOMIC_POSTING_ENABLED",
-   "PAYROLL_PROD_APPROVAL_ENABLED","PAYROLL_PROD_SUPER_ADMIN_APPROVAL_ENABLED","PAYROLL_PROD_PAYMENT_ENABLED"]
-   .every(key=>process.env[key]!=="true");
+ return prodDraftPreflightGateClear(process.env);
 }
 
 function key():string|null{
@@ -150,6 +142,7 @@ export async function withProdDraftTransaction<T>(binding:Binding,readOnly:boole
  */
 export async function probeProdPayrollDraftReadiness():Promise<boolean>{
  if(!prodPayrollDraftPreflightConfigured())return false;
+ recordProdDraftPreflightStarted();
  const assertCurrent=async()=>{
   if(!prodPayrollDraftPreflightConfigured())throw Error("PAYROLL_PROD_DRAFT_PREFLIGHT_CONFIGURATION_CHANGED");
  };
@@ -165,9 +158,11 @@ export async function probeProdPayrollDraftReadiness():Promise<boolean>{
   await transact(Object.freeze({pool,key:"preflight-only"}),true,
    async()=>({commit:false,value:true}),assertCurrent);
   await assertCurrent();
+  recordProdDraftPreflightPassed();
   return true;
  }catch(error){
   const safe=payrollStartupDiagnostic(error,stage);
+  recordProdDraftPreflightFailed(safe.stage,safe.reason);
   throw new PayrollStartupDiagnosticError("PAYROLL_PROD_DRAFT_PREFLIGHT_UNAVAILABLE",safe.stage,safe.reason);
  }finally{
   if(pool)try{await pool.end();}catch{/* never log credentials or raw cleanup errors */}
