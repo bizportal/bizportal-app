@@ -202,11 +202,14 @@ export function registerPayrollAttendanceRoutes(router: IRouter): void {
       active = true;
       await setPayrollCompanyScope(client, companyId);
       await client.query("SELECT pg_advisory_xact_lock($1::integer,$2::integer)", [companyId, employeeId]);
+      // Employee master data is SELECT-only for the dedicated Payroll role.
+      // SERIALIZABLE provides the eligibility snapshot; the advisory lock
+      // serializes attendance submissions without requesting employee UPDATE
+      // privileges, which PostgreSQL FOR SHARE would require.
       const employee = await client.query(
         `SELECT id, first_name AS "firstName", last_name AS "lastName", hire_date::text AS "hireDate"
            FROM public.employees
-          WHERE id=$1 AND company_id=$2 AND status='active' AND deleted_at IS NULL
-          FOR SHARE`,
+          WHERE id=$1 AND company_id=$2 AND status='active' AND deleted_at IS NULL`,
         [employeeId, companyId],
       );
       if (!employee.rowCount) {

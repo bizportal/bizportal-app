@@ -1,6 +1,7 @@
 import React from "react";
 import {PayrollPayslip,type PayslipItem} from "./PayrollPayslip";
 import { PayrollSetupPreview } from "./PayrollSetupPreview";
+import { PayrollRunAttendancePreview } from "./PayrollRunAttendancePreview";
 import {PayrollDevApprovalPanel} from "./PayrollDevApprovalPanel";
 import {PayrollAccountingPostingPanel} from "./PayrollAccountingPostingPanel";
 import {PayrollLegacySalaryComparison} from "./PayrollLegacySalaryComparison";
@@ -33,7 +34,7 @@ type PayrollItem = {
 };
 type RunDetail = { run: PayrollRun; items: PayrollItem[]; integrityError?: string | null };
 type PayrollCapabilities = { companyId: number; canCreateDraft: boolean; canEditItems: boolean; draftEnvironment?:"production";
-  canPreviewSetup?:boolean; canReviewComponents?:boolean; canReviewApproval?:boolean;
+  canPreviewSetup?:boolean; canPreviewRunAttendance?:boolean; canReviewComponents?:boolean; canReviewApproval?:boolean;
   canPostAccounting?:boolean; canRegisterFinancialPeriod?:boolean; previewSetupStatus?:string };
 const money = (value: number | string) => new Intl.NumberFormat("id-ID", {
   style: "currency", currency: "IDR", maximumFractionDigits: 0,
@@ -95,6 +96,7 @@ export default function PayrollWorkspace() {
   const [draftEnvironment,setDraftEnvironment]=useState<"production"|"development">("development");
   const [canEditItems, setCanEditItems] = useState(false);
   const [canPreviewSetup, setCanPreviewSetup] = useState(false);
+  const [canPreviewRunAttendance, setCanPreviewRunAttendance] = useState(false);
   const [canReviewApproval,setCanReviewApproval]=useState(false);
   const [canPostAccounting,setCanPostAccounting]=useState(false);
   const [canRegisterFinancialPeriod,setCanRegisterFinancialPeriod]=useState(false);
@@ -121,6 +123,7 @@ export default function PayrollWorkspace() {
     setDraftEnvironment(c?.draftEnvironment==="production"?"production":"development");
     setCanEditItems(c?.canEditItems===true);
     setCanPreviewSetup(c?.canPreviewSetup===true);
+    setCanPreviewRunAttendance(c?.canPreviewRunAttendance===true&&c.draftEnvironment!=="production");
     setCanReviewApproval(c?.canReviewApproval===true);
     setCanPostAccounting(c?.canPostAccounting===true);
     setCanRegisterFinancialPeriod(c?.canRegisterFinancialPeriod===true);
@@ -158,6 +161,7 @@ export default function PayrollWorkspace() {
     setDraftEnvironment("development");
     setCanEditItems(false);
     setCanPreviewSetup(false);
+    setCanPreviewRunAttendance(false);
     setCanReviewApproval(false);
     setCanPostAccounting(false);
     setCanRegisterFinancialPeriod(false);
@@ -379,6 +383,8 @@ export default function PayrollWorkspace() {
                     <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold">{value}</p></div>)}
                 </div>
                 <p role="status" className="text-xs text-muted-foreground">Pembayaran karyawan tercatat: {paidItemCount}/{detail.items.length}. Slip tersedia untuk karyawan yang status bayarnya sudah tercatat.</p>
+                {canPreviewRunAttendance && detail.run.companyId === companyId && <PayrollRunAttendancePreview
+                  companyId={companyId} runId={detail.run.id} year={detail.run.year} month={detail.run.month} />}
                 {detail.items.length === 0 && <p role="status" className="text-sm text-muted-foreground">Belum ada item gaji tersimpan pada periode ini. Nominal belum dihitung, bukan Rp0. Jumlah karyawan aktif tersedia melalui pratinjau baca-saja.</p>}
                 {draft && <div className="flex flex-wrap gap-2">
                   <Button variant="outline" disabled title="Impor gaji master lama dinonaktifkan. Gunakan konfigurasi Gaji, Tunjangan dan Potongan serta pratinjau."><Users className="mr-2 h-4 w-4" />Muat Karyawan Aktif</Button>

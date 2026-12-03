@@ -57,6 +57,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Run against the fresh service before older suites leave shared fixtures.
+      - name: Read posted Payroll attendance and save DEV simulation with restricted roles
+        run: pnpm --filter @workspace/api-server exec vitest run src/routes/payroll-run-attendance-postgres-http.test.ts --maxWorkers=1 --no-file-parallelism
       - name: Run real PostgreSQL Draft HTTP test
         run: pnpm --filter @workspace/api-server exec vitest run src/routes/payroll-draft-postgres-http.test.ts
       - name: Real PostgreSQL isolated Super Admin approval HTTP (no PROD)

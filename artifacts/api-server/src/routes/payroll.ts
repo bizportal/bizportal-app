@@ -17,6 +17,7 @@ import { registerPayrollKasbonAutoRoutes } from "./payroll-kasbon-automatic-rout
 import {registerPayrollLegacySalaryComparisonRoutes} from "./payroll-legacy-salary-comparison";
 import {registerPayrollBulkSetupRoutes} from "./payroll-bulk-setup";
 import { registerPayrollAttendanceRoutes } from "./payroll-attendance";
+import { registerPayrollRunAttendanceRoutes, canPreviewRunAttendance } from "./payroll-run-attendance";
 import { registerDevPayrollApproval, canReviewDevPayrollApproval } from "./payroll-dev-approval-mount";
 import { readPayrollSuperAdminApprovalReceipt, PAYROLL_SUPER_ADMIN_APPROVAL_MARKER } from "./payroll-super-admin-approval-receipt";
 import { createPayrollDraftInTransaction } from "./payroll-draft-core";
@@ -88,6 +89,7 @@ router.use(createProdPayrollDraftRouter());
 router.use(createPayrollFinancialPeriodRouter());
 router.use("/payroll", authorize);
 registerPayrollAttendanceRoutes(router);
+registerPayrollRunAttendanceRoutes(router);
 // Stage-one PROD readiness: aggregate-only, default OFF; no payroll writers.
 registerPayrollSetupReadinessRoutes(router);
 registerEffectiveSetupPreviewRoutes(router);
@@ -176,6 +178,7 @@ router.get("/payroll/capabilities", (req: PayrollRequest, res) => {
       && process.env.PAYROLL_DEV_ITEM_EDIT_ENABLED === "true"
       && ["admin", "owner", "super_admin"].includes(req.payrollActor?.role.toLowerCase() ?? ""),
     canPreviewSetup: prodDraft||canPreviewEffectiveSetup(req.payrollActor?.role),
+    canPreviewRunAttendance: canPreviewRunAttendance(req),
     canReviewComponents: canReviewDevPayrollComponents(req.payrollActor?.role),
     canEditComponents: canWriteDevPayrollComponents(req.payrollActor?.role),
     previewSetupStatus: prodDraft?"ready":payrollPreviewAvailability(req.payrollActor?.role),
