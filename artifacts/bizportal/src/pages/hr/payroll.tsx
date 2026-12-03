@@ -1,6 +1,7 @@
 import React from "react";
 import {PayrollPayslip,type PayslipItem} from "./PayrollPayslip";
 import { PayrollSetupPreview } from "./PayrollSetupPreview";
+import { PayrollOwnerOverview } from "./PayrollOwnerOverview";
 import {PayrollDevApprovalPanel} from "./PayrollDevApprovalPanel";
 import {PayrollAccountingPostingPanel} from "./PayrollAccountingPostingPanel";
 import {PayrollLegacySalaryComparison} from "./PayrollLegacySalaryComparison";
@@ -336,6 +337,7 @@ export default function PayrollWorkspace() {
             <Button disabled={!canCreateDraft || busy || loading || runs.some((run) => run.month === month && run.year === year)} onClick={() => perform("create")}>{canCreateDraft ? (draftEnvironment==="production"?"Buat Draft PROD":"Buat Draft DEV") : "Buat Draft (Belum Aktif)"}</Button>
           </CardContent>
         </Card>
+        <PayrollOwnerOverview companyId={companyId} year={year} month={month}/>
         <Card>
           <CardContent className="space-y-3 pt-5">
             <p className="text-sm font-medium">Status periode penggajian</p>
