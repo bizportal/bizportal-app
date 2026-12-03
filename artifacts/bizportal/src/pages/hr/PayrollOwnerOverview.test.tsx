@@ -67,5 +67,3 @@ describe("CST Owner Payroll configuration preview in the existing OTP workspace"
   expect(screen.queryByText(/Rp\s*70\.780\.000/)).toBeNull();
  });
 });
-
-[executed on device: srv1792369 (0891e23a-6a6b-4f8c-a16a-962e888e2014)]
