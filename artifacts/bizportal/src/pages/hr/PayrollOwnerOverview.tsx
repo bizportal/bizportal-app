@@ -53,7 +53,7 @@ export function PayrollOwnerOverview({companyId,year,month}:{
   return ()=>controller.abort();
  },[scope,companyId,year,month]);
  if(companyId!==1)return null;
- const shown=view.scope===scope?view:{scope,kind:"loading"};
+ const shown:View=view.scope===scope?view:{scope,kind:"loading"};
  if(shown.kind==="hidden")return null;
  const d=shown.data;
  return <Card role="region" aria-label="Ringkasan gaji CST baca-saja">
