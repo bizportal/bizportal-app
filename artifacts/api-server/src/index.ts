@@ -3,7 +3,8 @@ import { prepareDevApprovalCredential } from "./routes/payroll-dev-approval-db";
 import { prepareDevPayrollAtomicRuntime } from "./routes/payroll-accounting-bootstrap";
 import { prepareProdPayrollSettlementRuntime } from "./routes/payroll-prod-settlement-bootstrap";
 import { prepareProdPayrollApprovalRuntime, prodPayrollApprovalConfigured } from "./routes/payroll-prod-approval-runtime";
-import { prepareProdPayrollDraftRuntime, prodPayrollDraftConfigured, probeProdPayrollDraftReadiness, prodPayrollDraftPreflightConfigured } from "./routes/payroll-prod-draft-runtime";
+import { prepareProdPayrollDraftRuntime, prodPayrollDraftConfigured, prodPayrollDraftPreflightConfigured } from "./routes/payroll-prod-draft-runtime";
+import {runProdDraftReadOnlyPreflight} from "./routes/payroll-prod-draft-preflight-retry";
 import { prodPayrollHttpEnabled } from "./routes/payroll-prod-otp-policy";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
 import {getProdDraftPreflightStatus} from "./routes/payroll-prod-draft-preflight-status";
@@ -58,20 +59,13 @@ async function initializeProductionSessionSigningInBackground(
         reasonCode:preflightStatus.reasonCode,blockedFlags:preflightStatus.blockedFlags},
         "PROD Payroll draft READ ONLY preflight skipped by fail-closed configuration");
     }
-    // Distinct one-shot preflight: actual managed secret and dedicated PostgreSQL
-    // TLS/role validation under READ ONLY + ROLLBACK. All writer gates stay OFF.
+    // Explicit default-OFF READ ONLY + ROLLBACK preflight with bounded
+    // transient-failure recovery; never creates or activates a writer binding.
     if(prodPayrollDraftPreflightConfigured()){
-      try{
-        const prepared=await probeProdPayrollDraftReadiness();
-        logger.info({prepared},"PROD Payroll draft READ ONLY preflight");
-      }catch(error){
-        const diagnostic=payrollStartupDiagnostic(error);
-        logger.warn({code:"PAYROLL_PROD_DRAFT_PREFLIGHT_UNAVAILABLE",...diagnostic},
-          "PROD Payroll draft read-only preflight did not pass; writers remain closed");
-      }
+      await runProdDraftReadOnlyPreflight();
     }
-    // Explicit opt-in only, after signed-session initialization. This is a
-    // readiness probe, not an approval or posting. Do not schedule retries.
+    // Explicit opt-in only, after signed-session initialization. Unlike the
+    // read-only preflight above, this writer-capable runtime never retries.
     if (prodPayrollDraftConfigured()) {
       try {
         const prepared=await prepareProdPayrollDraftRuntime();
