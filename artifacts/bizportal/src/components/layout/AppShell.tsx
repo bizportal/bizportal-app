@@ -4,7 +4,7 @@ import { CommandPalette, useCommandPalette, usePageTracker } from "@/components/
 import { Link, useLocation } from "wouter";
 import { useGetCurrentUser, getGetCurrentUserQueryKey, useListAiDraftQuotations, getListAiDraftQuotationsQueryKey } from "@shared/api-client-react";
 import { useSupabaseAuth } from "@/contexts/SupabaseAuthContext";
-import { shouldShowDevLogout } from "@/lib/devOtpLogoutVisibility";
+import { shouldShowLogout } from "@/lib/logoutVisibility";
 import {
   LayoutDashboard,
   Package,
@@ -167,9 +167,9 @@ export function AppShell({ children, noPadding }: AppShellProps) {
   const [location, navigate] = useLocation();
   const { t } = useLanguage();
   const { activeCompany, isConsolidated } = useCompany();
-  const { user: authUser, requiresSignedOtp, signOut } = useSupabaseAuth();
-  // Hostinger DEV uses a production frontend build; trust the server's DEV OTP policy.
-  const showDevLogout = shouldShowDevLogout(IS_DEV, requiresSignedOtp);
+  const { user: authUser, signOut } = useSupabaseAuth();
+  // Logout is available to every authenticated user on DEV and PROD.
+  const showLogout = shouldShowLogout(Boolean(authUser));
   const secondaryReady = useAfterFirstPaint(500);
   const { data: fetchedDbUser } = useGetCurrentUser({
     query: {
@@ -1099,7 +1099,19 @@ export function AppShell({ children, noPadding }: AppShellProps) {
             </SidebarGroup>
           </SidebarContent>
 
-          <SidebarFooter />
+          <SidebarFooter>
+            {showLogout && (
+              <button
+                type="button"
+                onClick={signOut}
+                aria-label="Logout dari BizPortal"
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Logout</span>
+              </button>
+            )}
+          </SidebarFooter>
         </Sidebar>
 
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
@@ -1165,11 +1177,11 @@ export function AppShell({ children, noPadding }: AppShellProps) {
               </button>
               <LanguageSelector />
               <NotificationBell />
-              {showDevLogout && (
+              {showLogout && (
                 <button
                   type="button"
                   onClick={signOut}
-                  aria-label="Logout dari BizPortal DEV"
+                  aria-label="Logout dari BizPortal"
                   className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <LogOut className="h-4 w-4" />
@@ -1205,7 +1217,7 @@ export function AppShell({ children, noPadding }: AppShellProps) {
                       {dbUser?.role} {t.common.division}
                     </Badge>
                   </div>
-                  {showDevLogout && (
+                  {showLogout && (
                     <DropdownMenuItem
                       onClick={signOut}
                       className="cursor-pointer text-destructive focus:text-destructive focus:bg-destructive/10"
