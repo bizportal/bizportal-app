@@ -50,6 +50,7 @@ beforeEach(()=>{
   PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED:"false",
   PAYROLL_PROD_ATOMIC_POSTING_ENABLED:"false",
   PAYROLL_PROD_APPROVAL_ENABLED:"false",
+  PAYROLL_PROD_SUPER_ADMIN_APPROVAL_ENABLED:"false",
   PAYROLL_PROD_PAYMENT_ENABLED:"false",
  }))vi.stubEnv(k,v);
 });
@@ -79,7 +80,7 @@ describe("PROD Draft one-shot read-only preflight never opens a payroll writer",
  it.each(["PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED",
   "PAYROLL_PROD_DRAFT_ENABLED","PAYROLL_PROD_SETUP_APPLY_ENABLED",
   "PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED","PAYROLL_PROD_ATOMIC_POSTING_ENABLED",
-  "PAYROLL_PROD_APPROVAL_ENABLED","PAYROLL_PROD_PAYMENT_ENABLED"])
+  "PAYROLL_PROD_APPROVAL_ENABLED","PAYROLL_PROD_SUPER_ADMIN_APPROVAL_ENABLED","PAYROLL_PROD_PAYMENT_ENABLED"])
   ("refuses preflight while %s writer gate enabled",async(flag)=>{
    vi.stubEnv(flag,"true");
    const runtime=await import("./payroll-prod-draft-runtime");
