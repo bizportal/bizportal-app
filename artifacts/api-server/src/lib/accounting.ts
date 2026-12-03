@@ -717,6 +717,7 @@ async function _postEntryCore(
   await client.insert(accountingEntryLinesTable).values(
     input.lines.map((l) => ({
       entryId: entry!.id,
+      companyId: requireAccountingCompanyId(entry!.companyId),
       accountId: l.accountId,
       description: l.description ?? null,
       debit: String(round2(Number(l.debit) || 0)),
