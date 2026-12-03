@@ -135,6 +135,40 @@ export async function withProdDraftTransaction<T>(binding:Binding,readOnly:boole
 }
 
 
+/**
+ * Distinguish a managed-credential failure from a Supavisor-only SCRAM failure.
+ * This is diagnostic only: same GCP-secret bytes, the SAME pinned restricted
+ * role, one separate direct PostgreSQL pool, READ ONLY + ROLLBACK, no writer.
+ * No raw URL, password, SQL error, or secret-derived fingerprint is emitted.
+ */
+async function checkManagedSecretDirectAuth(
+ raw:string,assertCurrent:()=>Promise<void>,
+):Promise<"not_checked"|"passed"|"auth_failed"|"unavailable">{
+ let url:URL;
+ try{
+  url=new URL(raw);
+  if(url.hostname!=="aws-1-ap-southeast-2.pooler.supabase.com"||
+     decodeURIComponent(url.username)!=="bizportal_payroll_prod_login.nzdweipzckfszczzqtuw")
+   return "not_checked";
+ }catch{return "not_checked";}
+ url.hostname="db.nzdweipzckfszczzqtuw.supabase.co";
+ url.username="bizportal_payroll_prod_login";
+ let directPool:ReturnType<typeof createProdPayrollDraftPreflightPool>|null=null;
+ try{
+  await assertCurrent();
+  directPool=createProdPayrollDraftPreflightPool(url.toString());
+  await transact(Object.freeze({pool:directPool,key:"preflight-direct-diagnostic"}),true,
+   async()=>({commit:false,value:true}),assertCurrent);
+  await assertCurrent();
+  return "passed";
+ }catch(error){
+  const safe=payrollStartupDiagnostic(error,"db_catalog");
+  return safe.reason==="auth_failed"?"auth_failed":"unavailable";
+ }finally{
+  if(directPool)try{await directPool.end();}catch{/* no raw errors */}
+ }
+}
+
 /** One-shot production diagnostic, independent of Draft activation.
  * The secret stays inside the app process. A single restricted pool runs
  * READ ONLY, checks the real login/SET-only role/ACL, then ROLLBACK and END.
@@ -147,6 +181,7 @@ export async function probeProdPayrollDraftReadiness():Promise<boolean>{
   if(!prodPayrollDraftPreflightConfigured())throw Error("PAYROLL_PROD_DRAFT_PREFLIGHT_CONFIGURATION_CHANGED");
  };
  let pool:ReturnType<typeof createProdPayrollDraftPreflightPool>|null=null;
+ let sourceForDiagnostic:string|null=null;
  let stage:PayrollStartupStage="gcp_secret_read";
  try{
   const raw=await readSecret("bizportal-payroll-draft-prod",{
@@ -154,6 +189,7 @@ export async function probeProdPayrollDraftReadiness():Promise<boolean>{
   });
   await assertCurrent();stage="pool_config";
   pool=createProdPayrollDraftPreflightPool(raw);
+  sourceForDiagnostic=raw;
   stage="db_catalog";
   await transact(Object.freeze({pool,key:"preflight-only"}),true,
    async()=>({commit:false,value:true}),assertCurrent);
@@ -162,7 +198,10 @@ export async function probeProdPayrollDraftReadiness():Promise<boolean>{
   return true;
  }catch(error){
   const safe=payrollStartupDiagnostic(error,stage);
-  recordProdDraftPreflightFailed(safe.stage,safe.reason);
+  const directAuthProbe=sourceForDiagnostic&&stage==="db_catalog"&&safe.reason==="auth_failed"
+   ?await checkManagedSecretDirectAuth(sourceForDiagnostic,assertCurrent)
+   :"not_checked";
+  recordProdDraftPreflightFailed(safe.stage,safe.reason,directAuthProbe);
   throw new PayrollStartupDiagnosticError("PAYROLL_PROD_DRAFT_PREFLIGHT_UNAVAILABLE",safe.stage,safe.reason);
  }finally{
   if(pool)try{await pool.end();}catch{/* never log credentials or raw cleanup errors */}
