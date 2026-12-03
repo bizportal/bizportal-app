@@ -2,6 +2,7 @@ import type { IRouter, Request, Response } from "express";
 import { pool } from "@workspace/db";
 import { payrollReadOnlyReady, payrollProdSharedReadOnlyEnabled, payrollScopedQuery } from "./payroll-prod-db";
 import { payrollReadinessSafeReason } from "./payroll-prod-readiness-error";
+import {getProdDraftPreflightStatus} from "./payroll-prod-draft-preflight-status";
 
 type ScopedPayrollRequest = Request & {
   payrollCompanyId?: number;
@@ -118,6 +119,9 @@ export function registerPayrollProdConnectionPreflightRoutes(router: IRouter): v
         connectionMode: shared ? "BIZPORTAL_SHARED_ROLE_SCOPED_READ_ONLY" : "DEDICATED_ROLE_SCOPED_READ_ONLY",
         dedicatedConnectionVerified: !shared,
         sharedRoleScopedVerified: shared,
+        // A read-only, in-process snapshot: no secret read, no new DB pool,
+        // no request-time preflight and no Payroll transaction activation.
+        draftStartup: getProdDraftPreflightStatus(),
         companyScopeVerified: true,
         roleVerified: true,
         canPay: false,

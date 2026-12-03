@@ -6,6 +6,7 @@ import { prepareProdPayrollApprovalRuntime, prodPayrollApprovalConfigured } from
 import { prepareProdPayrollDraftRuntime, prodPayrollDraftConfigured, probeProdPayrollDraftReadiness, prodPayrollDraftPreflightConfigured } from "./routes/payroll-prod-draft-runtime";
 import { prodPayrollHttpEnabled } from "./routes/payroll-prod-otp-policy";
 import { payrollStartupDiagnostic } from "./routes/payroll-startup-diagnostic";
+import {getProdDraftPreflightStatus} from "./routes/payroll-prod-draft-preflight-status";
 import { readPayrollAtomicStartupGate } from "./routes/payroll-atomic-startup-gate";
 import { logger } from "./lib/logger";
 import { shouldRunReconciliationSchedulers } from "./lib/reconciliation/backgroundSchedulerPolicy";
@@ -49,6 +50,14 @@ async function initializeProductionSessionSigningInBackground(
         : "Production session signing recovered after retry",
     );
     startupInitializationTimer = null;
+    // If preflight was explicitly requested but an existing writer gate blocks
+    // it, emit a safe status rather than silently skipping the diagnostic.
+    const preflightStatus=getProdDraftPreflightStatus();
+    if(process.env.PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED==="true"&&preflightStatus.state==="blocked"){
+      logger.warn({code:"PAYROLL_PROD_DRAFT_PREFLIGHT_SKIPPED",
+        reasonCode:preflightStatus.reasonCode,blockedFlags:preflightStatus.blockedFlags},
+        "PROD Payroll draft READ ONLY preflight skipped by fail-closed configuration");
+    }
     // Distinct one-shot preflight: actual managed secret and dedicated PostgreSQL
     // TLS/role validation under READ ONLY + ROLLBACK. All writer gates stay OFF.
     if(prodPayrollDraftPreflightConfigured()){
