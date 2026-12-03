@@ -1,4 +1,4 @@
-import {createProdPayrollDraftPool,readSecret,type PayrollDbClient} from "@workspace/db";
+import {createProdPayrollDraftPool,createProdPayrollDraftPreflightPool,readSecret,type PayrollDbClient} from "@workspace/db";
 import type {Pool} from "pg";
 import {isProductionSessionSigningReady} from "./dev-auth";
 import {prodPayrollHttpEnabled,prodPayrollOtpAccount,PROD_PAYROLL_COMPANY_ID} from "./payroll-prod-otp-policy";
@@ -16,6 +16,21 @@ export function prodPayrollDraftConfigured():boolean{
   !!secretProjectId&&/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(secretProjectId)&&
   process.env.PAYROLL_DRAFT_DATABASE_URL_PROD===undefined;
 }
+
+/** Read-only probe has a distinct opt-in. Never turns on a Payroll writer. */
+export function prodPayrollDraftPreflightConfigured():boolean{
+ return process.env.APP_ENV==="production"&&
+  process.env.PAYROLL_PROD_DRAFT_PREFLIGHT_ENABLED==="true"&&
+  process.env.PAYROLL_DRAFT_GCP_SECRET_NAME_PROD==="bizportal-payroll-draft-prod"&&
+  process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD==="secret-504012"&&
+  process.env.PAYROLL_DRAFT_DATABASE_URL_PROD===undefined&&
+  ["PAYROLL_PROD_HTTP_ENABLED","PAYROLL_PROD_SUPER_ADMIN_OTP_ENABLED",
+   "PAYROLL_PROD_DRAFT_ENABLED","PAYROLL_PROD_SETUP_APPLY_ENABLED",
+   "PAYROLL_PROD_ATOMIC_ROUTE_MOUNT_ENABLED","PAYROLL_PROD_ATOMIC_POSTING_ENABLED",
+   "PAYROLL_PROD_APPROVAL_ENABLED","PAYROLL_PROD_PAYMENT_ENABLED"]
+   .every(key=>process.env[key]!=="true");
+}
+
 function key():string|null{
  return prodPayrollDraftConfigured()&&isProductionSessionSigningReady()
   ? JSON.stringify({account:prodPayrollOtpAccount(),secretProjectId:process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD?.trim(),
@@ -125,6 +140,38 @@ export async function withProdDraftTransaction<T>(binding:Binding,readOnly:boole
   if(getReadyProdPayrollDraftRuntime()!==binding)throw Error("PAYROLL_PROD_DRAFT_RUNTIME_CHANGED");
  };
  return transact(binding,readOnly,action,assertCurrent);
+}
+
+
+/** One-shot production diagnostic, independent of Draft activation.
+ * The secret stays inside the app process. A single restricted pool runs
+ * READ ONLY, checks the real login/SET-only role/ACL, then ROLLBACK and END.
+ * No HTTP endpoint, memoized pool, grant, or transaction gate is created.
+ */
+export async function probeProdPayrollDraftReadiness():Promise<boolean>{
+ if(!prodPayrollDraftPreflightConfigured())return false;
+ const assertCurrent=async()=>{
+  if(!prodPayrollDraftPreflightConfigured())throw Error("PAYROLL_PROD_DRAFT_PREFLIGHT_CONFIGURATION_CHANGED");
+ };
+ let pool:ReturnType<typeof createProdPayrollDraftPreflightPool>|null=null;
+ let stage:PayrollStartupStage="gcp_secret_read";
+ try{
+  const raw=await readSecret("bizportal-payroll-draft-prod",{
+   projectId:process.env.PAYROLL_DRAFT_GCP_PROJECT_ID_PROD,
+  });
+  await assertCurrent();stage="pool_config";
+  pool=createProdPayrollDraftPreflightPool(raw);
+  stage="db_catalog";
+  await transact(Object.freeze({pool,key:"preflight-only"}),true,
+   async()=>({commit:false,value:true}),assertCurrent);
+  await assertCurrent();
+  return true;
+ }catch(error){
+  const safe=payrollStartupDiagnostic(error,stage);
+  throw new PayrollStartupDiagnosticError("PAYROLL_PROD_DRAFT_PREFLIGHT_UNAVAILABLE",safe.stage,safe.reason);
+ }finally{
+  if(pool)try{await pool.end();}catch{/* never log credentials or raw cleanup errors */}
+ }
 }
 
 /** Only startup may read the managed secret. A request never creates a pool,
