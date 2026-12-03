@@ -14,9 +14,9 @@ type AccountingRequest = Request & {
   accountingUser?: DevAuthUser;
 };
 
-/** Preserve legacy DEV/PROD auth, but recognize canonical signed-OTP DEV sessions.
- * A signed DEV Super Admin can read accounting for the selected company; no
- * additional write privileges or cross-tenant bypass are granted here.
+/** Preserve the existing signed-session and company-scoping requirements.
+ * Super Admin has the same Accounting route authorization as Owner. This
+ * does not override any transaction-level OTP, immutable-ledger or role gates.
  */
 /** Use the same signed OTP DEV cookie as BizPortal login, but preserve the
  * historical picker only when signed OTP mode is not configured.
@@ -30,15 +30,9 @@ async function getAccountingUser(req: Request): Promise<DevAuthUser | null> {
   const session = getProductionSession(req);
   return session ? getProductionUser(session) : null;
 }
-function allowedAccountingRole(user: DevAuthUser | null, req: Request): boolean {
+function allowedAccountingRole(user: DevAuthUser | null): boolean {
   const role = user?.role?.trim().toLowerCase();
-  if (role && ["admin", "owner", "finance", "accounting"].includes(role)) return true;
-  // Exact four read-only resources, no journal posting or accounting writes.
-  const path = req.path.startsWith("/accounting/") ? req.path.slice("/accounting".length) : req.path;
-  return role === "super_admin" && isDevelopmentEnvironment() &&
-    process.env.BIZPORTAL_SIGNED_OTP_ENABLED_DEV === "true" &&
-    req.method === "GET" &&
-    ["/settings", "/accounts", "/journals", "/taxes"].includes(path);
+  return Boolean(role && ["admin", "owner", "super_admin", "finance", "accounting"].includes(role));
 }
 router.use("/accounting", async (req, res, next) => {
   try {
@@ -47,7 +41,7 @@ router.use("/accounting", async (req, res, next) => {
       res.status(401).json({error:"Unauthorized"});
       return;
     }
-    if (!allowedAccountingRole(user, req)) {
+    if (!allowedAccountingRole(user)) {
       res.status(403).json({error:"Forbidden"});
       return;
     }
