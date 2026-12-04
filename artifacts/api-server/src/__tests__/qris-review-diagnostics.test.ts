@@ -77,6 +77,24 @@ describe("QRIS historical review diagnostics", () => {
     );
   });
 
+  it("orders mutations before applying live-vs-historical source priority", () => {
+    const sortBlock = diagnosticSource.slice(
+      diagnosticSource.indexOf("return [...merged.values()]"),
+      diagnosticSource.indexOf(".slice(0, limit)", diagnosticSource.indexOf("return [...merged.values()]")),
+    );
+    expect(sortBlock.indexOf("if (leftMutation !== rightMutation) return rightMutation - leftMutation;"))
+      .toBeLessThan(sortBlock.indexOf("const sourcePriority ="));
+    expect(sortBlock).toContain("priorityDifference");
+  });
+
+  it("prioritizes live diagnostic snapshots over persisted historical snapshots for the primary UI audit", () => {
+    expect(diagnosticSource).toContain("if (source === LIVE_SOURCE) return 0;");
+    expect(diagnosticSource).toContain("if (source === HISTORICAL_SOURCE) return 1;");
+    expect(diagnosticSource).toContain("const liveDiagnostic = mutationDiagnostics.find(");
+    expect(diagnosticSource).toContain("record.qris_candidate_audit = liveDiagnostic ?? mutationDiagnostics[0] ?? null;");
+    expect(diagnosticSource).toContain("record.qris_candidate_audits = mutationDiagnostics;");
+  });
+
   it("synthesizes a read-only live candidate when an open QRIS mutation has no saved review", () => {
     expect(diagnosticSource).toContain("loadOpenQrisMutations");
     expect(diagnosticSource).toContain("loadLiveQrisPayments");

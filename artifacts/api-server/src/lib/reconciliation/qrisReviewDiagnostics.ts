@@ -748,9 +748,20 @@ export async function listQrisReviewDiagnostics(options: {
   const limit = Math.min(Math.max(options.limit ?? 500, 1), 500);
   return [...merged.values()]
     .sort((left, right) => {
+      // Keep the newest mutations in the bounded result first. Source priority
+      // is only a tie-breaker within the same mutation, so older live rows
+      // cannot crowd out newer historical evidence before the limit is applied.
       const leftMutation = Number(left.mutation_id) || 0;
       const rightMutation = Number(right.mutation_id) || 0;
       if (leftMutation !== rightMutation) return rightMutation - leftMutation;
+      const sourcePriority = (diagnostic: Record<string, unknown>) => {
+        const source = String(diagnostic.candidate_source ?? "");
+        if (source === LIVE_SOURCE) return 0;
+        if (source === HISTORICAL_SOURCE) return 1;
+        return 2;
+      };
+      const priorityDifference = sourcePriority(left) - sourcePriority(right);
+      if (priorityDifference !== 0) return priorityDifference;
       return Number(right.id ?? 0) - Number(left.id ?? 0);
     })
     .slice(0, limit);
@@ -791,6 +802,12 @@ export async function hydrateQrisReviewDiagnostics<T extends object>(
     const mutationDiagnostics = byMutation.get(id) ?? [];
     if (mutationDiagnostics.length === 0) continue;
     record.qris_candidate_audits = mutationDiagnostics;
-    record.qris_candidate_audit = mutationDiagnostics[0] ?? null;
+    // Prefer the freshly synthesized live diagnostic for display arithmetic.
+    // Historical snapshots remain attached for audit, but must not mask the
+    // current payment scope merely because they have a persisted numeric ID.
+    const liveDiagnostic = mutationDiagnostics.find(
+      (diagnostic) => String(diagnostic.candidate_source ?? "") === LIVE_SOURCE,
+    );
+    record.qris_candidate_audit = liveDiagnostic ?? mutationDiagnostics[0] ?? null;
   }
 }
