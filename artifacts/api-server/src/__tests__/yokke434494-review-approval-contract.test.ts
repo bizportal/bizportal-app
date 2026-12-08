@@ -18,9 +18,15 @@ describe("YOKKE 434494 explicit Super Admin exception approval",()=>{
     expect(segment).not.toContain('req.body?.companyId');
   });
   it("requires signed verified super admin and exact source cohort",()=>{
-    expect(segment).toContain('getProductionSession(req)');
-    expect(segment).toContain('getProductionUser(session)');
-    expect(segment).toContain('user.role.toLowerCase()!=="super_admin"');
+    expect(route).toContain('async function getYokke434494ReviewActor(req: Request)');
+    expect(route).toContain('getProductionSession(req)');
+    expect(route).toContain('getProductionUser(session)');
+    expect(route).toContain('user.role.toLowerCase()!=="owner"');
+    expect(route).toContain('if(user.companyId!==1 && !pinnedGlobalOwner)return null;');
+    expect(route).toContain('isPinnedProdPayrollAuthority({id:session.id,email:session.email,role:user.role})');
+    expect(route).toContain("u.id::text=$1");
+    expect(route).toContain("to_jsonb(u)->>'is_active'='true'");
+    expect(segment).toContain('getYokke434494ReviewActor(req)');
     expect(segment).toContain('isYokke434494ExceptionEligible');
     expect(segment).toContain('account.rows.length!==1');
     expect(segment).toContain('posted.rows.length!==4');
