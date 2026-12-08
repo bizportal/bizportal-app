@@ -437,6 +437,33 @@ function findExactPaymentSubset(
   return null;
 }
 
+/**
+ * Read-only variance classification. A lower bank settlement is not proof
+ * that any individual QRIS payment incurred additional MDR. Acquirer fees
+ * or a bank error must be evidenced separately before accounting approval.
+ */
+export function describeUnexplainedQrisBankShortfall(
+  bankAmount: number,
+  paymentGross: number,
+  persistedMdr: number,
+): { bankShortfall: number; evidenceRequired: boolean; reason: string | null } {
+  if (![bankAmount, paymentGross, persistedMdr].every(Number.isFinite)
+      || bankAmount < 0 || paymentGross < 0 || persistedMdr < 0
+      || persistedMdr > paymentGross) {
+    return { bankShortfall: 0, evidenceRequired: false, reason: null };
+  }
+  const expectedNet = money(paymentGross - persistedMdr);
+  const shortfall = money(expectedNet - bankAmount);
+  if (shortfall <= 0) {
+    return { bankShortfall: 0, evidenceRequired: false, reason: null };
+  }
+  return {
+    bankShortfall: shortfall,
+    evidenceRequired: true,
+    reason: `Mutasi bank lebih kecil Rp ${shortfall.toLocaleString("id-ID")} daripada netto berdasarkan MDR yang tercatat. Ini adalah potongan/selisih settlement BELUM TERIDENTIFIKASI, bukan MDR otomatis pada payment tertentu. Minta rincian transaksi dan potongan YOKKE/Mandiri; pertahankan MDR sumber, jangan mengubah nominal mutasi bank atau approve sampai dasar selisih dan perlakuan akuntansinya terverifikasi.`,
+  };
+}
+
 function synthesizeDiagnostic(
   mutation: QrisMutationRow,
   selected: QrisPaymentRow[],
@@ -450,6 +477,7 @@ function synthesizeDiagnostic(
   const mdr = money(selected.reduce((sum, payment) => sum + paymentMdr(payment), 0));
   const net = money(gross - mdr);
   const difference = money(bankAmount - net);
+  const unexplained = describeUnexplainedQrisBankShortfall(bankAmount,gross,mdr);
   const settlementDate = dateOnly(mutation.transaction_date);
   const expectedDates = selected
     .map((payment) => dateOnly(payment.expected_settlement_date))
@@ -474,7 +502,13 @@ function synthesizeDiagnostic(
     estimated_settlement_date: settlementDate,
     gross_amount: gross,
     mdr_amount: mdr,
+    // No fee journal or per-payment MDR is created by diagnostic evidence.
     other_fee_amount: 0,
+    diagnostic_unexplained_bank_shortfall: unexplained.bankShortfall,
+    diagnostic_provider_fee_evidence_required: unexplained.evidenceRequired,
+    diagnostic_variance_classification: unexplained.evidenceRequired
+      ? "UNEXPLAINED_SETTLEMENT_DEDUCTION"
+      : null,
     net_amount: net,
     observed_deduction: mdr,
     effective_deduction_rate: gross > 0 ? mdr / gross : null,
@@ -487,7 +521,8 @@ function synthesizeDiagnostic(
           ? "Payment QRIS live membentuk nominal netto dan tanggal settlement yang tepat sama dengan mutasi bank. Kandidat siap dipersiapkan menjadi settlement canonical."
           : "Payment QRIS live membentuk nominal netto yang tepat sama dengan mutasi bank, tetapi tanggal settlement sumber berbeda. Booking tetap ditampilkan untuk review; metadata tanggal harus diselaraskan sebelum approve.")
       : selected.length > 0
-        ? `Payment QRIS live ditemukan, tetapi netto kandidat berbeda Rp ${Math.abs(difference).toLocaleString("id-ID")} dari mutasi bank. Periksa payment yang belum tercatat atau tanggal settlement.`
+        ? (unexplained.reason ??
+          `Payment QRIS live ditemukan, tetapi netto kandidat berbeda Rp ${Math.abs(difference).toLocaleString("id-ID")} dari mutasi bank. Periksa payment yang belum tercatat atau tanggal settlement.`)
         : "Belum ada payment QRIS live yang dapat dipakai untuk mutasi ini. Kandidat diagnostik tetap ditampilkan agar gap sumber terlihat.",
     payment_items: selected.map(paymentItem),
     current_payment_ids: selected.map((payment) => payment.id),

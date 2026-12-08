@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isProtectedForDifferentOpenSettlementDate } from "../lib/reconciliation/qrisReviewDiagnostics";
+import { isProtectedForDifferentOpenSettlementDate, describeUnexplainedQrisBankShortfall } from "../lib/reconciliation/qrisReviewDiagnostics";
 
 const routeSource = readFileSync(
   resolve(process.cwd(), "src/routes/bank-reconciliation.ts"),
@@ -11,6 +11,26 @@ const diagnosticSource = readFileSync(
   resolve(process.cwd(), "src/lib/reconciliation/qrisReviewDiagnostics.ts"),
   "utf8",
 );
+
+describe("QRIS bank settlement shortfall remains unverified and not assigned to payment MDR", () => {
+  it("classifies the actual Mandiri 14 November variance without creating a fake Rp700 MDR", () => {
+    const result = describeUnexplainedQrisBankShortfall(506_850, 510_000, 2_450);
+    expect(result.bankShortfall).toBe(700);
+    expect(result.evidenceRequired).toBe(true);
+    expect(result.reason).toContain("BELUM TERIDENTIFIKASI");
+    expect(result.reason).toContain("YOKKE/Mandiri");
+    expect(diagnosticSource).toContain('diagnostic_variance_classification: unexplained.evidenceRequired');
+    expect(diagnosticSource).toContain('other_fee_amount: 0');
+    expect(diagnosticSource).toContain('current_evidence_valid: false');
+    expect(diagnosticSource).toContain('status: "candidate_review"');
+  });
+
+  it("does not flag fully explained MDR or larger bank credits", () => {
+    expect(describeUnexplainedQrisBankShortfall(506_850, 510_000, 3_150).evidenceRequired).toBe(false);
+    expect(describeUnexplainedQrisBankShortfall(510_000, 510_000, 2_450).evidenceRequired).toBe(false);
+    expect(describeUnexplainedQrisBankShortfall(-1, 510_000, 2_450).evidenceRequired).toBe(false);
+  });
+});
 
 describe("QRIS historical review diagnostics", () => {
   it("hydrates review diagnostics on mutation list and detail responses", () => {

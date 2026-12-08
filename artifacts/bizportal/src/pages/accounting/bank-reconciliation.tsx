@@ -4721,6 +4721,58 @@ function useCanonicalRepairDiagnosis(mutationId: number, enabled: boolean) {
   });
 }
 
+function Yokke434494ExceptionApproval({mutationId}:{mutationId:number}){
+  const [enabled,setEnabled]=useState(false);
+  const [approved,setApproved]=useState(false);
+  const [consent,setConsent]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  useEffect(()=>{
+    if(mutationId!==434494)return;
+    let active=true;
+    fetch("/api/bank-reconciliation/434494/yokke-exception-status",{credentials:"include"})
+      .then(async response=>{
+        if(!response.ok)return null;
+        return response.json() as Promise<{exceptionApproved:boolean}>;
+      })
+      .then(data=>{if(active && data){setEnabled(true);setApproved(data.exceptionApproved===true);}})
+      .catch(()=>{});
+    return ()=>{active=false;};
+  },[mutationId]);
+  if(!enabled || mutationId!==434494)return null;
+  async function acceptException(){
+    if(!consent || busy)return;
+    setBusy(true);setMessage("");
+    try{
+      const response=await fetch("/api/bank-reconciliation/434494/approve-yokke-exception",{
+        method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({confirmation:"SETUJUI_PENGECUALIAN_434494_RP700_TANPA_MENGUBAH_MDR"})
+      });
+      const result=await response.json() as {exceptionApproved?:boolean;code?:string};
+      if(!response.ok || result.exceptionApproved!==true)throw new Error(result.code??"Persetujuan pengecualian ditolak.");
+      setApproved(true);setConsent(false);
+    }catch(error){setMessage(error instanceof Error?error.message:"Gagal mengesahkan pengecualian.");}
+    finally{setBusy(false);}
+  }
+  return <div className="mt-3 rounded border border-amber-400/70 p-2.5 space-y-2">
+    <p className="font-semibold">Persetujuan pengecualian khusus mutasi #434494</p>
+    {approved ? (
+      <p role="status">Pengecualian Rp700 telah disetujui untuk review oleh Super Admin. Mutasi bank belum MATCHED/POSTED dan tetap memerlukan penyelesaian akuntansi terpisah.</p>
+    ) : (
+      <>
+        <label className="flex items-start gap-2">
+          <Checkbox checked={consent} onCheckedChange={v=>setConsent(v===true)}/>
+          <span>Saya menyetujui pengecualian pemeriksaan Rp700 hanya untuk mutasi #434494 (14 November 2026), tanpa mengubah MDR payment Rp100.000, tanpa membuat MATCH otomatis, dan tanpa posting jurnal.</span>
+        </label>
+        <Button size="sm" disabled={!consent||busy} onClick={()=>void acceptException()}>
+          {busy?"Mencatat persetujuan...":"Setujui pengecualian kasus ini"}
+        </Button>
+      </>
+    )}
+    {message&&<p role="alert">{message}</p>}
+  </div>;
+}
+
 function QrisMutationCard({
   m,
   audit,
@@ -4959,7 +5011,19 @@ function QrisMutationCard({
     && Math.abs(liveAmountComparison.difference) < 0.5;
   const difference = expectedNet == null ? null : bankAmount - expectedNet;
   const differenceAbs = difference == null ? null : Math.abs(difference);
-  const differenceExplanation = differenceAbs != null && differenceAbs < 0.5
+  // Scope the finance-policy explanation to the confirmed 14 Nov Mandiri
+  // discrepancy. Rp100k is MDR-free; a Rp700 bank shortfall is not proof
+  // that payment #895 incurred a fee.
+  const isMandiriUnexplained700 =
+    isLiveReviewSnapshot
+    && Number(m.id) === 434494
+    && snapshotGross === 510_000
+    && mdr === 2_450
+    && bankAmount === 506_850
+    && difference === -700;
+  const differenceExplanation = isMandiriUnexplained700
+    ? "Selisih Rp700 adalah potongan YOKKE/Mandiri yang belum teridentifikasi. Transaksi QRIS tepat Rp100.000 memiliki MDR 0% menurut ketentuan yang berlaku; jangan memaksakan MDR Rp700 ke SC-1778. Minta rincian potongan settlement dari YOKKE/Mandiri sebelum koreksi atau approval."
+    : differenceAbs != null && differenceAbs < 0.5
     ? "Tidak ada selisih nominal pada snapshot kandidat. Kandidat tetap perlu diregenerasi karena bukti canonical-nya sudah stale."
     : differenceAbs == null
       ? "Belum dapat dihitung karena belum ada settlement candidate yang valid dipilih atau teridentifikasi."
@@ -5235,6 +5299,7 @@ function QrisMutationCard({
                         {qrisGenerationPending ? "Memeriksa & memperbaiki..." : "Periksa & Perbaiki Otomatis"}
                       </Button>
                     )}
+                    {isMandiriUnexplained700 && <Yokke434494ExceptionApproval mutationId={m.id}/>}
                   </div>
                 </div>
               </div>
@@ -5265,11 +5330,19 @@ function QrisMutationCard({
                       {" · "}provider <strong>{audit.provider_code || "—"}</strong>
                       {" · "}status <strong>{auditStatus.toUpperCase() || "—"}</strong>.
                     </p>
-                    <ol className="list-decimal space-y-0.5 pl-4 leading-relaxed">
-                      <li>Revisi data sumber payment di Sport Center (nominal, provider, tanggal, atau metadata QRIS), bukan mengubah nominal mutasi bank.</li>
-                      <li>Jalankan <strong>AI Matching</strong> ulang agar bukti live terbaca.</li>
-                      <li>Setelah kandidat baru berstatus <strong>MATCHED</strong> atau <strong>REVIEW</strong>, pilih payment lalu approve.</li>
-                    </ol>
+                    {isMandiriUnexplained700 ? (
+                      <ol className="list-decimal space-y-0.5 pl-4 leading-relaxed">
+                        <li>Minta rincian transaksi dan potongan settlement 14 November 2026 dari YOKKE/Mandiri. Jangan mengubah MDR pembayaran Rp100.000 menjadi Rp700 tanpa bukti.</li>
+                        <li>Jika ada biaya settlement terpisah yang sah, catat melalui mekanisme biaya bank dengan bukti dan persetujuan akuntansi. Jika pemotongan salah, ajukan koreksi atau pengembalian dana kepada YOKKE/Mandiri.</li>
+                        <li>Periksa juga anomali netto Rp0 pada payment SC-1779. Jalankan AI Matching ulang setelah bukti dan pencatatan sah; jangan approve kandidat hanya demi menghilangkan selisih.</li>
+                      </ol>
+                    ) : (
+                      <ol className="list-decimal space-y-0.5 pl-4 leading-relaxed">
+                        <li>Revisi data sumber payment di Sport Center (nominal, provider, tanggal, atau metadata QRIS), bukan mengubah nominal mutasi bank.</li>
+                        <li>Jalankan <strong>AI Matching</strong> ulang agar bukti live terbaca.</li>
+                        <li>Setelah kandidat baru berstatus <strong>MATCHED</strong> atau <strong>REVIEW</strong>, pilih payment lalu approve.</li>
+                      </ol>
+                    )}
                   </div>
                 </div>
               </div>
