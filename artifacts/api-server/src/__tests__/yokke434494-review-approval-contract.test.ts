@@ -10,6 +10,8 @@ describe("YOKKE 434494 explicit Super Admin exception approval",()=>{
     expect(segment).toContain('mutationId!==YOKKE434494_SCOPE.mutationId');
     expect(segment).toContain('YOKKE_EXCEPTION_OUT_OF_SCOPE');
     expect(segment).toContain('YOKKE434494_CONFIRMATION');
+    expect(segment).toContain('YOKKE_EXCEPTION_SAME_ORIGIN_REQUIRED');
+    expect(segment).toContain('originHost!==host');
     expect(segment).not.toContain('req.body?.companyId');
   });
   it("requires signed verified super admin and exact source cohort",()=>{
