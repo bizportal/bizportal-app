@@ -51,3 +51,23 @@ describe("Mandiri November 14 bank shortfall instructions", () => {
     expect(source).toContain("const canSelect = !isReadOnlyEvidence");
   });
 });
+
+describe("YOKKE 434494 exception placement and session feedback", () => {
+  it("places approval in live review panel, not inside failed auto-post condition", () => {
+    const marker="isMandiriUnexplained700 && <Yokke434494ExceptionApproval mutationId={m.id}/>";
+    const button=source.indexOf(marker);
+    const failed=source.indexOf('audit.auto_post_status === "failed" && !canonicalStateResolved && (');
+    const failedEnd=source.indexOf('audit.auto_post_status === "running" && (',failed);
+    const review=source.indexOf('isReadOnlyEvidence || (differenceAbs != null && differenceAbs >= 0.5)',failedEnd);
+    const reviewEnd=source.indexOf('isPartialSettlement && (',review);
+    expect(button).toBeGreaterThan(failedEnd);
+    expect(button).toBeGreaterThan(review);
+    expect(button).toBeLessThan(reviewEnd);
+  });
+  it("explains session authorization problems instead of silently hiding controls", () => {
+    expect(source).toContain('response.status===403');
+    expect(source).toContain('setAccessStatus("forbidden")');
+    expect(source).toContain("Akun atau sesi saat ini belum memenuhi otorisasi Super Admin.");
+    expect(source).toContain('setAccessStatus("authorized")');
+  });
+});
