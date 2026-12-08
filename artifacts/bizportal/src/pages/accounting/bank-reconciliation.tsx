@@ -4959,7 +4959,19 @@ function QrisMutationCard({
     && Math.abs(liveAmountComparison.difference) < 0.5;
   const difference = expectedNet == null ? null : bankAmount - expectedNet;
   const differenceAbs = difference == null ? null : Math.abs(difference);
-  const differenceExplanation = differenceAbs != null && differenceAbs < 0.5
+  // Scope the finance-policy explanation to the confirmed 14 Nov Mandiri
+  // discrepancy. Rp100k is MDR-free; a Rp700 bank shortfall is not proof
+  // that payment #895 incurred a fee.
+  const isMandiriUnexplained700 =
+    isLiveReviewSnapshot
+    && Number(m.id) === 434494
+    && snapshotGross === 510_000
+    && mdr === 2_450
+    && bankAmount === 506_850
+    && difference === -700;
+  const differenceExplanation = isMandiriUnexplained700
+    ? "Selisih Rp700 adalah potongan YOKKE/Mandiri yang belum teridentifikasi. Transaksi QRIS tepat Rp100.000 memiliki MDR 0% menurut ketentuan yang berlaku; jangan memaksakan MDR Rp700 ke SC-1778. Minta rincian potongan settlement dari YOKKE/Mandiri sebelum koreksi atau approval."
+    : differenceAbs != null && differenceAbs < 0.5
     ? "Tidak ada selisih nominal pada snapshot kandidat. Kandidat tetap perlu diregenerasi karena bukti canonical-nya sudah stale."
     : differenceAbs == null
       ? "Belum dapat dihitung karena belum ada settlement candidate yang valid dipilih atau teridentifikasi."
@@ -5265,11 +5277,19 @@ function QrisMutationCard({
                       {" · "}provider <strong>{audit.provider_code || "—"}</strong>
                       {" · "}status <strong>{auditStatus.toUpperCase() || "—"}</strong>.
                     </p>
-                    <ol className="list-decimal space-y-0.5 pl-4 leading-relaxed">
-                      <li>Revisi data sumber payment di Sport Center (nominal, provider, tanggal, atau metadata QRIS), bukan mengubah nominal mutasi bank.</li>
-                      <li>Jalankan <strong>AI Matching</strong> ulang agar bukti live terbaca.</li>
-                      <li>Setelah kandidat baru berstatus <strong>MATCHED</strong> atau <strong>REVIEW</strong>, pilih payment lalu approve.</li>
-                    </ol>
+                    {isMandiriUnexplained700 ? (
+                      <ol className="list-decimal space-y-0.5 pl-4 leading-relaxed">
+                        <li>Minta rincian transaksi dan potongan settlement 14 November 2026 dari YOKKE/Mandiri. Jangan mengubah MDR pembayaran Rp100.000 menjadi Rp700 tanpa bukti.</li>
+                        <li>Jika ada biaya settlement terpisah yang sah, catat melalui mekanisme biaya bank dengan bukti dan persetujuan akuntansi. Jika pemotongan salah, ajukan koreksi atau pengembalian dana kepada YOKKE/Mandiri.</li>
+                        <li>Periksa juga anomali netto Rp0 pada payment SC-1779. Jalankan AI Matching ulang setelah bukti dan pencatatan sah; jangan approve kandidat hanya demi menghilangkan selisih.</li>
+                      </ol>
+                    ) : (
+                      <ol className="list-decimal space-y-0.5 pl-4 leading-relaxed">
+                        <li>Revisi data sumber payment di Sport Center (nominal, provider, tanggal, atau metadata QRIS), bukan mengubah nominal mutasi bank.</li>
+                        <li>Jalankan <strong>AI Matching</strong> ulang agar bukti live terbaca.</li>
+                        <li>Setelah kandidat baru berstatus <strong>MATCHED</strong> atau <strong>REVIEW</strong>, pilih payment lalu approve.</li>
+                      </ol>
+                    )}
                   </div>
                 </div>
               </div>
