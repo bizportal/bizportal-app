@@ -35,3 +35,19 @@ describe("QRIS live review indicative arithmetic", () => {
     expect(source).toContain("const canSelect = !isReadOnlyEvidence");
   });
 });
+
+describe("Mandiri November 14 bank shortfall instructions", () => {
+  it("shows the Rp700 as unverified YOKKE deduction, not extra MDR on Rp100k payment", () => {
+    expect(source).toContain("const isMandiriUnexplained700 =");
+    expect(source).toContain("Number(m.id) === 434494");
+    expect(source).toContain("snapshotGross === 510_000");
+    expect(source).toContain("mdr === 2_450");
+    expect(source).toContain("bankAmount === 506_850");
+    expect(source).toContain("difference === -700");
+    expect(source).toContain("Transaksi QRIS tepat Rp100.000 memiliki MDR 0%");
+    expect(source).toContain("Jangan mengubah MDR pembayaran Rp100.000 menjadi Rp700 tanpa bukti.");
+    expect(source).toContain("Jika pemotongan salah, ajukan koreksi atau pengembalian dana kepada YOKKE/Mandiri.");
+    expect(source).toContain("jangan approve kandidat hanya demi menghilangkan selisih.");
+    expect(source).toContain("const canSelect = !isReadOnlyEvidence");
+  });
+});
