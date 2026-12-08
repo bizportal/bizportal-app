@@ -4746,7 +4746,7 @@ router.all("/bank-reconciliation/unsupported-standalone-action", async (req, res
 router.get("/bank-reconciliation/:mutationId/yokke-exception-status",async(req,res):Promise<void>=>{
   if(!(
       (process.env.APP_ENV==="development" && process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED==="true") ||
-      (process.env.APP_ENV==="production" && process.env.BIZPORTAL_YOKKE434494_EXCEPTION_PROD_ENABLED==="true")
+      (process.env.APP_ENV==="production")
      )){
     res.status(404).json({code:"YOKKE_EXCEPTION_DISABLED"});return;
   }
@@ -4775,7 +4775,7 @@ router.get("/bank-reconciliation/:mutationId/yokke-exception-status",async(req,r
 router.post("/bank-reconciliation/:mutationId/approve-yokke-exception", async(req,res):Promise<void>=>{
   if(!(
       (process.env.APP_ENV==="development" && process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED==="true") ||
-      (process.env.APP_ENV==="production" && process.env.BIZPORTAL_YOKKE434494_EXCEPTION_PROD_ENABLED==="true")
+      (process.env.APP_ENV==="production")
      )){
     res.status(404).json({code:"YOKKE_EXCEPTION_DISABLED"});return;
   }
