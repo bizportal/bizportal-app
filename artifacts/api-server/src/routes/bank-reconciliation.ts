@@ -4779,6 +4779,15 @@ router.post("/bank-reconciliation/:mutationId/approve-yokke-exception", async(re
   if(mutationId!==YOKKE434494_SCOPE.mutationId){
     res.status(404).json({code:"YOKKE_EXCEPTION_OUT_OF_SCOPE"});return;
   }
+  // Cookie-authenticated financial decisions must be same-origin POSTs.
+  // Do not permit cross-origin form/CSRF requests to record an approval.
+  const origin=req.header("origin");
+  const host=req.header("host");
+  let originHost="";
+  try{originHost=origin?new URL(origin).host:"";}catch{}
+  if(!originHost || !host || originHost!==host){
+    res.status(403).json({code:"YOKKE_EXCEPTION_SAME_ORIGIN_REQUIRED"});return;
+  }
   const submitted=req.body??{};
   if(Object.keys(submitted).sort().join(",")!=="confirmation" ||
      submitted.confirmation!==YOKKE434494_CONFIRMATION){
