@@ -1,0 +1,37 @@
+import {describe,it,expect} from "vitest";
+import {readFileSync} from "node:fs";
+import {resolve} from "node:path";
+const route=readFileSync(resolve(process.cwd(),"src/routes/bank-reconciliation.ts"),"utf8");
+const ui=readFileSync(resolve(process.cwd(),"../bizportal/src/pages/accounting/bank-reconciliation.tsx"),"utf8");
+describe("YOKKE 434494 explicit Super Admin exception approval",()=>{
+  const segment=route.slice(route.indexOf('// The Owner may accept the evidence/variance for this ONE Mandiri mutation.'),route.indexOf('router.post("/bank-reconciliation/:mutationId/approve",'));
+  it("is DEV-only and only permits exactly mutation 434494",()=>{
+    expect(segment).toContain('process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED!=="true"');
+    expect(segment).toContain('mutationId!==YOKKE434494_SCOPE.mutationId');
+    expect(segment).toContain('YOKKE_EXCEPTION_OUT_OF_SCOPE');
+    expect(segment).toContain('YOKKE434494_CONFIRMATION');
+    expect(segment).not.toContain('req.body?.companyId');
+  });
+  it("requires signed verified super admin and exact source cohort",()=>{
+    expect(segment).toContain('getProductionSession(req)');
+    expect(segment).toContain('getProductionUser(session)');
+    expect(segment).toContain('user.role.toLowerCase()!=="super_admin"');
+    expect(segment).toContain('isYokke434494ExceptionEligible');
+    expect(segment).toContain('account.rows.length!==1');
+    expect(segment).toContain('posted.rows.length!==4');
+    expect(segment).toContain('active.rows.length || matches.rows.length');
+  });
+  it("only records an explicit review exception, not bank status, journal or MDR changes",()=>{
+    expect(segment).toContain('YOKKE_434494_EXCEPTION_APPROVED');
+    expect(segment).toContain('financialPostingAuthorized:false');
+    expect(segment).toContain('bankStatus:"unmatched"');
+    expect(segment).not.toMatch(/\bUPDATE\s+(?:public\.)?bank_mutations|\bUPDATE\s+sport_center\.sport_payments|\bUPDATE\s+sport_center\.accounting_journals/i);
+    expect(segment).not.toMatch(/\bINSERT\s+INTO\s+(?:public\.)?bank_reconciliation_matches/i);
+  });
+  it("renders separate consent only for this case, with posting still blocked",()=>{
+    expect(ui).toContain('isMandiriUnexplained700 && <Yokke434494ExceptionApproval mutationId={m.id}/>');
+    expect(ui).toContain('SETUJUI_PENGECUALIAN_434494_RP700_TANPA_MENGUBAH_MDR');
+    expect(ui).toContain('mutasi #434494 (14 November 2026)');
+    expect(ui).toContain('tanpa membuat MATCH otomatis, dan tanpa posting jurnal');
+  });
+});
