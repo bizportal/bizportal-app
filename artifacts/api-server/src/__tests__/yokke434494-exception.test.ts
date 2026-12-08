@@ -21,7 +21,7 @@ describe("YOKKE exception strictly limited to the November 14 mutation",()=>{
    expect(payments.find(p=>p.id===895)?.mdrAmount).toBe(0);
    expect(YOKKE434494_CONFIRMATION).toContain("TANPA_MENGUBAH_MDR");
  });
- it.each([
+ const invalidMutations: Array<[Partial<YokkeExceptionMutation>,string]> = [
    [{id:434495},"different bank mutation"],
    [{amount:506851},"different incoming amount"],
    [{companyId:3},"different company"],
@@ -29,9 +29,12 @@ describe("YOKKE exception strictly limited to the November 14 mutation",()=>{
    [{bankAccountId:"3"},"different bank account"],
    [{status:"approved"},"already approved"],
    [{direction:"OUT"},"different direction"],
- ])("rejects %s (%s)",(override)=>{
-   expect(isYokke434494ExceptionEligible({...mutation,...override} as YokkeExceptionMutation,payments)).toBe(false);
- });
+ ];
+ for(const [override,label] of invalidMutations){
+   it("rejects "+label,()=>{
+     expect(isYokke434494ExceptionEligible({...mutation,...override},payments)).toBe(false);
+   });
+ }
  it("rejects any payment substitution, amount manipulation or MDR injection",()=>{
    for(const p of payments){
       for(const patch of [{id:p.id+10000},{amount:p.amount+1},{mdrAmount:p.mdrAmount+700},{provider:"another_provider"},{status:"rejected"},{settlementStatus:"settled"}]){
