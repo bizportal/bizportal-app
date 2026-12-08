@@ -5,8 +5,10 @@ const route=readFileSync(resolve(process.cwd(),"src/routes/bank-reconciliation.t
 const ui=readFileSync(resolve(process.cwd(),"../bizportal/src/pages/accounting/bank-reconciliation.tsx"),"utf8");
 describe("YOKKE 434494 explicit Super Admin exception approval",()=>{
   const segment=route.slice(route.indexOf('// The Owner may accept the evidence/variance for this ONE Mandiri mutation.'),route.indexOf('router.post("/bank-reconciliation/:mutationId/approve",'));
-  it("is DEV-only and only permits exactly mutation 434494",()=>{
-    expect(segment).toContain('process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED!=="true"');
+  it("requires independent default-off DEV or PROD gate and only permits mutation 434494",()=>{
+    expect(segment).toContain('process.env.APP_ENV==="development" && process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED==="true"');
+    expect(segment).toContain('process.env.APP_ENV==="production" && process.env.BIZPORTAL_YOKKE434494_EXCEPTION_PROD_ENABLED==="true"');
+    expect(segment).toContain('YOKKE_EXCEPTION_DISABLED');
     expect(segment).toContain('mutationId!==YOKKE434494_SCOPE.mutationId');
     expect(segment).toContain('YOKKE_EXCEPTION_OUT_OF_SCOPE');
     expect(segment).toContain('YOKKE434494_CONFIRMATION');
