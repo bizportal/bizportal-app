@@ -4743,6 +4743,33 @@ router.all("/bank-reconciliation/unsupported-standalone-action", async (req, res
 // The Owner may accept the evidence/variance for this ONE Mandiri mutation.
 // This is a distinct, auditable exception approval, NOT a fabricated MDR,
 // bank MATCH, journal post, or a relaxation of normal canonical settlement rules.
+router.get("/bank-reconciliation/:mutationId/yokke-exception-status",async(req,res):Promise<void>=>{
+  if(process.env.APP_ENV!=="development" ||
+     process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED!=="true"){
+    res.status(404).json({code:"YOKKE_EXCEPTION_DISABLED"});return;
+  }
+  if(parsePositiveInt(req.params.mutationId)!==YOKKE434494_SCOPE.mutationId){
+    res.status(404).json({code:"YOKKE_EXCEPTION_OUT_OF_SCOPE"});return;
+  }
+  const session=getProductionSession(req);
+  const user=session?await getProductionUser(session).catch(()=>null):null;
+  if(!session || !user || user.role.toLowerCase()!=="super_admin" ||
+     !(user.companyId===1 || (user.companyId===null &&
+       isApprovedFinanceGlobalSuperAdmin(user.email)))){
+    res.status(403).json({code:"YOKKE_EXCEPTION_SIGNED_SUPER_ADMIN_REQUIRED"});return;
+  }
+  try{
+    const rows=await pool.query<{id:number;actor:string;created_at:string}>(
+      "SELECT id,actor,created_at::text FROM public.bank_reconciliation_audit WHERE mutation_id=434494 AND action='YOKKE_434494_EXCEPTION_APPROVED' ORDER BY id DESC LIMIT 1"
+    );
+    res.json({exceptionApproved:rows.rows.length===1,approvedBy:rows.rows[0]?.actor??null,
+      approvedAt:rows.rows[0]?.created_at??null,bankPostingComplete:false});
+  }catch(error){
+    req.log.error({error},"YOKKE exception status unavailable");
+    res.status(503).json({code:"YOKKE_EXCEPTION_AUDIT_UNAVAILABLE"});
+  }
+});
+
 router.post("/bank-reconciliation/:mutationId/approve-yokke-exception", async(req,res):Promise<void>=>{
   if(process.env.APP_ENV!=="development" ||
      process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED!=="true"){
