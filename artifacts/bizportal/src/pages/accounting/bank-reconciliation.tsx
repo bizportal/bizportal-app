@@ -5299,7 +5299,7 @@ function QrisMutationCard({
                         {qrisGenerationPending ? "Memeriksa & memperbaiki..." : "Periksa & Perbaiki Otomatis"}
                       </Button>
                     )}
-                    {isMandiriUnexplained700 && <Yokke434494ExceptionApproval mutationId={m.id}/>}
+
                   </div>
                 </div>
               </div>
@@ -5343,6 +5343,7 @@ function QrisMutationCard({
                         <li>Setelah kandidat baru berstatus <strong>MATCHED</strong> atau <strong>REVIEW</strong>, pilih payment lalu approve.</li>
                       </ol>
                     )}
+                    {isMandiriUnexplained700 && <Yokke434494ExceptionApproval mutationId={m.id}/>}
                   </div>
                 </div>
               </div>
