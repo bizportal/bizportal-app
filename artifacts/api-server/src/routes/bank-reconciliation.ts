@@ -1,4 +1,9 @@
 import { normalizeCanonicalBankMutationId } from "../lib/reconciliation/canonicalBankMutationId";
+import {
+  isYokke434494ExceptionEligible,
+  YOKKE434494_CONFIRMATION,
+  YOKKE434494_SCOPE,
+} from "../lib/reconciliation/yokke434494Exception";
 import { Router, type IRouter, type Request } from "express";
 import { pool } from "@workspace/db";
 import { scopeBankMutationRead } from "./bank-mutation-read-scope";
@@ -4733,6 +4738,117 @@ router.all("/bank-reconciliation/unsupported-standalone-action", async (req, res
     error: "Aksi legacy ini dinonaktifkan pada CST-BIZPORTAL standalone karena belum memiliki kontrak backend yang aman.",
     code: "UNSUPPORTED_STANDALONE_RECONCILIATION_ACTION",
   });
+});
+
+// The Owner may accept the evidence/variance for this ONE Mandiri mutation.
+// This is a distinct, auditable exception approval, NOT a fabricated MDR,
+// bank MATCH, journal post, or a relaxation of normal canonical settlement rules.
+router.post("/bank-reconciliation/:mutationId/approve-yokke-exception", async(req,res):Promise<void>=>{
+  if(process.env.APP_ENV!=="development" ||
+     process.env.BIZPORTAL_YOKKE434494_EXCEPTION_DEV_ENABLED!=="true"){
+    res.status(404).json({code:"YOKKE_EXCEPTION_DISABLED"});return;
+  }
+  const mutationId=parsePositiveInt(req.params.mutationId);
+  if(mutationId!==YOKKE434494_SCOPE.mutationId){
+    res.status(404).json({code:"YOKKE_EXCEPTION_OUT_OF_SCOPE"});return;
+  }
+  const submitted=req.body??{};
+  if(Object.keys(submitted).sort().join(",")!=="confirmation" ||
+     submitted.confirmation!==YOKKE434494_CONFIRMATION){
+    res.status(400).json({code:"YOKKE_EXCEPTION_EXPLICIT_CONSENT_REQUIRED"});return;
+  }
+  const session=getProductionSession(req);
+  const user=session?await getProductionUser(session).catch(()=>null):null;
+  if(!session || !user || user.role.toLowerCase()!=="super_admin" ||
+     !(user.companyId===1 || (user.companyId===null &&
+       isApprovedFinanceGlobalSuperAdmin(user.email)))){
+    res.status(403).json({code:"YOKKE_EXCEPTION_SIGNED_SUPER_ADMIN_REQUIRED"});return;
+  }
+  const client=await pool.connect();
+  let inTx=false;
+  try{
+    await client.query("BEGIN");inTx=true;
+    await client.query("SET LOCAL lock_timeout='5s'");
+    const bank=await client.query<{
+      id:number;company_id:number;bank_account_id:string;transaction_date:string;
+      amount:string;status:string;direction:string;
+    }>(
+      "SELECT id,company_id,bank_account_id::text,transaction_date::text,amount::text,status::text,direction FROM public.bank_mutations WHERE id=$1 FOR UPDATE",
+      [mutationId]
+    );
+    const m=bank.rows[0];
+    if(!m){
+      res.status(409).json({code:"YOKKE_EXCEPTION_SOURCE_CHANGED"});
+      await client.query("ROLLBACK");inTx=false;return;
+    }
+    const account=await client.query<{id:number}>(
+      "SELECT id FROM public.company_bank_accounts WHERE id=2 AND company_id=1 AND is_active=true AND account_number='1640006707220' LIMIT 1"
+    );
+    const cohort=await client.query<{
+      id:number;company_id:number;amount:string;mdr_amount:string;payment_method:string;
+      payment_provider:string;expected_settlement_date:string;status:string;
+      settlement_status:string;bank_account_id:string;
+    }>(
+      "SELECT id,company_id,amount::text,mdr_amount::text,payment_method,payment_provider::text,expected_settlement_date::text,status::text,settlement_status,bank_account_id::text FROM sport_center.sport_payments WHERE id=ANY($1::integer[]) ORDER BY id FOR SHARE",
+      [[894,895,896,897]]
+    );
+    const valid=isYokke434494ExceptionEligible({
+      id:Number(m.id),companyId:Number(m.company_id),
+      bankAccountId:m.bank_account_id,date:m.transaction_date,
+      amount:Number(m.amount),status:m.status,direction:m.direction,
+    },cohort.rows.map(p=>({
+      id:Number(p.id),companyId:Number(p.company_id),amount:Number(p.amount),
+      mdrAmount:Number(p.mdr_amount),method:p.payment_method,
+      provider:p.payment_provider,date:p.expected_settlement_date,
+      status:p.status,settlementStatus:p.settlement_status,
+      bankAccountId:p.bank_account_id,
+    })));
+    const posted=await client.query<{payment_id:number}>(
+      "SELECT payment_id FROM sport_center.accounting_journals WHERE payment_id=ANY($1::integer[]) AND journal_type='payment_confirmed' AND status='posted' AND is_reversal=false ORDER BY payment_id FOR SHARE",
+      [[894,895,896,897]]
+    );
+    const active=await client.query<{payment_id:number}>(
+      "SELECT i.payment_id FROM sport_center.payment_settlement_items i JOIN sport_center.payment_settlement_batches b ON b.id=i.settlement_id WHERE i.payment_id=ANY($1::integer[]) AND i.item_status='active' AND b.status IN ('draft','calculated','posted','reconciled') LIMIT 1",
+      [[894,895,896,897]]
+    );
+    const matches=await client.query<{id:number}>(
+      "SELECT id FROM public.bank_reconciliation_matches WHERE mutation_id=$1 AND status IN ('candidate','approved','posted') LIMIT 1",
+      [mutationId]
+    );
+    if(!valid || account.rows.length!==1 || posted.rows.length!==4 ||
+       new Set(posted.rows.map(j=>Number(j.payment_id))).size!==4 ||
+       active.rows.length || matches.rows.length){
+      res.status(409).json({code:"YOKKE_EXCEPTION_SOURCE_CHANGED_OR_SETTLED"});
+      await client.query("ROLLBACK");inTx=false;return;
+    }
+    const previous=await client.query<{id:number}>(
+      "SELECT id FROM public.bank_reconciliation_audit WHERE mutation_id=$1 AND action='YOKKE_434494_EXCEPTION_APPROVED' ORDER BY id DESC LIMIT 1",
+      [mutationId]
+    );
+    if(previous.rows.length===0){
+      await client.query(
+        "INSERT INTO public.bank_reconciliation_audit(mutation_id,action,actor,meta) VALUES($1,'YOKKE_434494_EXCEPTION_APPROVED',$2,$3::jsonb)",
+        [mutationId,user.email,JSON.stringify({
+          caseOnly:true,companyId:1,bankAccountId:2,date:"2026-11-14",
+          paymentIds:[894,895,896,897],gross:510000,recordedMdr:2450,
+          reportedBankDeduction:3150,bankAmount:506850,unexplainedDifference:700,
+          categorization:"disputed_settlement_deduction_not_payment_mdr",
+          sourceReport:"user_accepted_yokke_batch_summary",
+          consent:YOKKE434494_CONFIRMATION,
+          financialPostingAuthorized:false,
+          bankReconciliationStatusUnchanged:true,
+        })]
+      );
+    }
+    await client.query("COMMIT");inTx=false;
+    res.json({ok:true,exceptionApproved:true,idempotent:previous.rows.length>0,
+      mutationId,amount:700,bankStatus:"unmatched",
+      financialPostingAuthorized:false,accountingReviewRequired:true});
+  }catch(error){
+    if(inTx)await client.query("ROLLBACK").catch(()=>{});
+    req.log.error({error,mutationId},"YOKKE exception approval failed");
+    res.status(503).json({code:"YOKKE_EXCEPTION_AUDIT_UNAVAILABLE"});
+  }finally{client.release();}
 });
 
 router.post("/bank-reconciliation/:mutationId/approve", async (req, res): Promise<void> => {
