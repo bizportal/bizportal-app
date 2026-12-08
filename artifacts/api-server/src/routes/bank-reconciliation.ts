@@ -4,6 +4,7 @@ import {
   YOKKE434494_CONFIRMATION,
   YOKKE434494_SCOPE,
 } from "../lib/reconciliation/yokke434494Exception";
+import { isPinnedProdPayrollAuthority } from "./payroll-prod-otp-policy";
 import { Router, type IRouter, type Request } from "express";
 import { pool } from "@workspace/db";
 import { scopeBankMutationRead } from "./bank-mutation-read-scope";
@@ -4740,6 +4741,39 @@ router.all("/bank-reconciliation/unsupported-standalone-action", async (req, res
   });
 });
 
+// Scope the one-case exception to an authenticated and still-active CST Owner.
+ // A UI label is not authorization: bind the signed cookie ID and email to
+ // the same database row. Do not treat an arbitrary Owner or other company as
+ // a global Super Admin.
+async function getYokke434494ReviewActor(req: Request) {
+  const session=getProductionSession(req);
+  if(!session)return null;
+  const user=await getProductionUser(session).catch(()=>null);
+  if(!user)return null;
+  if(user.role.toLowerCase()==="super_admin" &&
+     (user.companyId===1 || (user.companyId===null &&
+       isApprovedFinanceGlobalSuperAdmin(user.email))))return user;
+  if(user.role.toLowerCase()!=="owner")return null;
+  // A company-less Owner is eligible only when explicitly pinned as the
+  // production OTP Owner. Never authorize an unpinned global Owner.
+  const pinnedGlobalOwner=user.companyId===null &&
+    isPinnedProdPayrollAuthority({id:session.id,email:session.email,role:user.role});
+  if(user.companyId!==1 && !pinnedGlobalOwner)return null;
+  try{
+    const verified=await pool.query<{id:string}>(`
+      SELECT u.id::text AS id FROM public.users u
+      WHERE u.id::text=$1
+        AND lower(coalesce(to_jsonb(u)->>'email',''))=$2
+        AND lower(coalesce(to_jsonb(u)->>'role',''))='owner'
+        AND ((to_jsonb(u)->>'company_id')='1'
+          OR ($3::boolean AND (to_jsonb(u)->>'company_id') IS NULL))
+        AND to_jsonb(u)->>'is_active'='true'
+        AND lower(coalesce(to_jsonb(u)->>'status','active'))='active'
+      LIMIT 1`,[session.id,session.email,pinnedGlobalOwner]);
+    return verified.rows.length===1?user:null;
+  }catch{return null;}
+}
+
 // The Owner may accept the evidence/variance for this ONE Mandiri mutation.
 // This is a distinct, auditable exception approval, NOT a fabricated MDR,
 // bank MATCH, journal post, or a relaxation of normal canonical settlement rules.
@@ -4753,12 +4787,9 @@ router.get("/bank-reconciliation/:mutationId/yokke-exception-status",async(req,r
   if(parsePositiveInt(req.params.mutationId)!==YOKKE434494_SCOPE.mutationId){
     res.status(404).json({code:"YOKKE_EXCEPTION_OUT_OF_SCOPE"});return;
   }
-  const session=getProductionSession(req);
-  const user=session?await getProductionUser(session).catch(()=>null):null;
-  if(!session || !user || user.role.toLowerCase()!=="super_admin" ||
-     !(user.companyId===1 || (user.companyId===null &&
-       isApprovedFinanceGlobalSuperAdmin(user.email)))){
-    res.status(403).json({code:"YOKKE_EXCEPTION_SIGNED_SUPER_ADMIN_REQUIRED"});return;
+  const user=await getYokke434494ReviewActor(req);
+  if(!user){
+    res.status(403).json({code:"YOKKE_EXCEPTION_SIGNED_CST_OWNER_OR_SUPER_ADMIN_REQUIRED"});return;
   }
   try{
     const rows=await pool.query<{id:number;actor:string;created_at:string}>(
@@ -4797,12 +4828,9 @@ router.post("/bank-reconciliation/:mutationId/approve-yokke-exception", async(re
      submitted.confirmation!==YOKKE434494_CONFIRMATION){
     res.status(400).json({code:"YOKKE_EXCEPTION_EXPLICIT_CONSENT_REQUIRED"});return;
   }
-  const session=getProductionSession(req);
-  const user=session?await getProductionUser(session).catch(()=>null):null;
-  if(!session || !user || user.role.toLowerCase()!=="super_admin" ||
-     !(user.companyId===1 || (user.companyId===null &&
-       isApprovedFinanceGlobalSuperAdmin(user.email)))){
-    res.status(403).json({code:"YOKKE_EXCEPTION_SIGNED_SUPER_ADMIN_REQUIRED"});return;
+  const user=await getYokke434494ReviewActor(req);
+  if(!user){
+    res.status(403).json({code:"YOKKE_EXCEPTION_SIGNED_CST_OWNER_OR_SUPER_ADMIN_REQUIRED"});return;
   }
   const client=await pool.connect();
   let inTx=false;
