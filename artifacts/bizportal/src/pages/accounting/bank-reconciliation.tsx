@@ -4721,6 +4721,58 @@ function useCanonicalRepairDiagnosis(mutationId: number, enabled: boolean) {
   });
 }
 
+function Yokke434494ExceptionApproval({mutationId}:{mutationId:number}){
+  const [enabled,setEnabled]=useState(false);
+  const [approved,setApproved]=useState(false);
+  const [consent,setConsent]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  useEffect(()=>{
+    if(mutationId!==434494)return;
+    let active=true;
+    fetch("/api/bank-reconciliation/434494/yokke-exception-status",{credentials:"include"})
+      .then(async response=>{
+        if(!response.ok)return null;
+        return response.json() as Promise<{exceptionApproved:boolean}>;
+      })
+      .then(data=>{if(active && data){setEnabled(true);setApproved(data.exceptionApproved===true);}})
+      .catch(()=>{});
+    return ()=>{active=false;};
+  },[mutationId]);
+  if(!enabled || mutationId!==434494)return null;
+  async function acceptException(){
+    if(!consent || busy)return;
+    setBusy(true);setMessage("");
+    try{
+      const response=await fetch("/api/bank-reconciliation/434494/approve-yokke-exception",{
+        method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({confirmation:"SETUJUI_PENGECUALIAN_434494_RP700_TANPA_MENGUBAH_MDR"})
+      });
+      const result=await response.json() as {exceptionApproved?:boolean;code?:string};
+      if(!response.ok || result.exceptionApproved!==true)throw new Error(result.code??"Persetujuan pengecualian ditolak.");
+      setApproved(true);setConsent(false);
+    }catch(error){setMessage(error instanceof Error?error.message:"Gagal mengesahkan pengecualian.");}
+    finally{setBusy(false);}
+  }
+  return <div className="mt-3 rounded border border-amber-400/70 p-2.5 space-y-2">
+    <p className="font-semibold">Persetujuan pengecualian khusus mutasi #434494</p>
+    {approved ? (
+      <p role="status">Pengecualian Rp700 telah disetujui untuk review oleh Super Admin. Mutasi bank belum MATCHED/POSTED dan tetap memerlukan penyelesaian akuntansi terpisah.</p>
+    ) : (
+      <>
+        <label className="flex items-start gap-2">
+          <Checkbox checked={consent} onCheckedChange={v=>setConsent(v===true)}/>
+          <span>Saya menyetujui pengecualian pemeriksaan Rp700 hanya untuk mutasi #434494 (14 November 2026), tanpa mengubah MDR payment Rp100.000, tanpa membuat MATCH otomatis, dan tanpa posting jurnal.</span>
+        </label>
+        <Button size="sm" disabled={!consent||busy} onClick={()=>void acceptException()}>
+          {busy?"Mencatat persetujuan...":"Setujui pengecualian kasus ini"}
+        </Button>
+      </>
+    )}
+    {message&&<p role="alert">{message}</p>}
+  </div>;
+}
+
 function QrisMutationCard({
   m,
   audit,
@@ -5247,6 +5299,7 @@ function QrisMutationCard({
                         {qrisGenerationPending ? "Memeriksa & memperbaiki..." : "Periksa & Perbaiki Otomatis"}
                       </Button>
                     )}
+                    {isMandiriUnexplained700 && <Yokke434494ExceptionApproval mutationId={m.id}/>}
                   </div>
                 </div>
               </div>
