@@ -4722,7 +4722,7 @@ function useCanonicalRepairDiagnosis(mutationId: number, enabled: boolean) {
 }
 
 function Yokke434494ExceptionApproval({mutationId}:{mutationId:number}){
-  const [enabled,setEnabled]=useState(false);
+  const [accessStatus,setAccessStatus]=useState<"checking"|"authorized"|"forbidden"|"unavailable">("checking");
   const [approved,setApproved]=useState(false);
   const [consent,setConsent]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -4732,14 +4732,15 @@ function Yokke434494ExceptionApproval({mutationId}:{mutationId:number}){
     let active=true;
     fetch("/api/bank-reconciliation/434494/yokke-exception-status",{credentials:"include"})
       .then(async response=>{
-        if(!response.ok)return null;
+        if(response.status===403){if(active)setAccessStatus("forbidden");return null;}
+        if(!response.ok){if(active)setAccessStatus("unavailable");return null;}
         return response.json() as Promise<{exceptionApproved:boolean}>;
       })
-      .then(data=>{if(active && data){setEnabled(true);setApproved(data.exceptionApproved===true);}})
-      .catch(()=>{});
+      .then(data=>{if(active && data){setAccessStatus("authorized");setApproved(data.exceptionApproved===true);}})
+      .catch(()=>{if(active)setAccessStatus("unavailable");});
     return ()=>{active=false;};
   },[mutationId]);
-  if(!enabled || mutationId!==434494)return null;
+  if(mutationId!==434494)return null;
   async function acceptException(){
     if(!consent || busy)return;
     setBusy(true);setMessage("");
@@ -4756,7 +4757,10 @@ function Yokke434494ExceptionApproval({mutationId}:{mutationId:number}){
   }
   return <div className="mt-3 rounded border border-amber-400/70 p-2.5 space-y-2">
     <p className="font-semibold">Persetujuan pengecualian khusus mutasi #434494</p>
-    {approved ? (
+    {accessStatus==="checking" ? <p role="status">Memeriksa otorisasi Super Admin...</p>
+    : accessStatus==="forbidden" ? <p role="alert">Akun atau sesi saat ini belum memenuhi otorisasi Super Admin. Login kembali menggunakan akun Super Admin dengan sesi bertanda tangan.</p>
+    : accessStatus==="unavailable" ? <p role="alert">Status persetujuan tidak dapat dimuat. Periksa koneksi atau muat ulang halaman; tidak ada approval yang dilakukan.</p>
+    : approved ? (
       <p role="status">Pengecualian Rp700 telah disetujui untuk review oleh Super Admin. Mutasi bank belum MATCHED/POSTED dan tetap memerlukan penyelesaian akuntansi terpisah.</p>
     ) : (
       <>
