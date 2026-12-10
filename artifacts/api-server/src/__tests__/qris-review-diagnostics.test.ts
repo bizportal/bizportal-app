@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isProtectedForDifferentOpenSettlementDate, describeUnexplainedQrisBankShortfall } from "../lib/reconciliation/qrisReviewDiagnostics";
+import { isProtectedForDifferentOpenSettlementDate, describeUnexplainedQrisBankShortfall, wrongDayCorrectionState } from "../lib/reconciliation/qrisReviewDiagnostics";
 
 const routeSource = readFileSync(
   resolve(process.cwd(), "src/routes/bank-reconciliation.ts"),
@@ -144,4 +144,23 @@ describe("QRIS historical review diagnostics", () => {
       "protectedMutationDates.get(payment.company_id)",
     );
   });
+});
+
+describe("Issue 886 posted compensation remains review only",()=>{
+ const p={posted_wrong_day_batch_id:5738,posted_correction_batch_id:5738,posted_correction_bank_mutation_id:434462,posted_correction_ledger_id:1};
+ it("binds correction to exactly one mutation and original batch",()=>{
+  expect(wrongDayCorrectionState(434462,p)).toBe("compensation_recorded");
+  expect(wrongDayCorrectionState(434463,p)).toBe("uncorrected");
+  expect(wrongDayCorrectionState(434462,{...p,posted_correction_batch_id:5739})).toBe("uncorrected");
+  expect(wrongDayCorrectionState(434462,{...p,posted_correction_ledger_id:null})).toBe("uncorrected");
+  expect(wrongDayCorrectionState(434462,{posted_wrong_day_batch_id:null})).toBe("none");
+ });
+ it("never creates a canonical approval from an append-only compensation",()=>{
+  expect(diagnosticSource).toContain("to_regclass('sport_center.posted_settlement_correction_ledger')");
+  expect(diagnosticSource).toContain("reverse_j.status='posted' and restate_j.status='posted'");
+  expect(diagnosticSource).toContain("posted_correction_match_authorized: false");
+  expect(diagnosticSource).toContain("current_evidence_valid: false");
+  expect(diagnosticSource).toContain('reconciliation_status: "REVIEW"');
+  expect(diagnosticSource).toContain('status: "candidate_review"');
+ });
 });

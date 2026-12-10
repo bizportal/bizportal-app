@@ -43,6 +43,9 @@ type QrisPaymentRow = {
   mdr_rate: string | number | null;
   mdr_amount: string | number | null;
   posted_wrong_day_batch_id?: number | null;
+  posted_correction_ledger_id?: number | null;
+  posted_correction_batch_id?: number | null;
+  posted_correction_bank_mutation_id?: number | null;
 };
 
 const HISTORICAL_SOURCE = "historical_qris_review_snapshot";
@@ -404,7 +407,65 @@ async function loadLiveQrisPayments(
      order by sp.expected_settlement_date, sp.id`,
     [companyIds, fromDate, toDate, bankAccountId ?? null],
   );
-  return result.rows;
+  // Read-only evidence of compensated wrong-day payments. A missing registry
+  // leaves the original posted-day guard intact; no approval is granted.
+  const wrongDayIds=result.rows.filter(p=>p.posted_wrong_day_batch_id!=null).map(p=>p.id);
+  if(!wrongDayIds.length)return result.rows;
+  try {
+    const available=await pool.query<{relation_name:string|null}>(
+      "select to_regclass('sport_center.posted_settlement_correction_ledger')::text as relation_name");
+    if(!available.rows[0]?.relation_name)return result.rows;
+    const corrected=await pool.query<{
+      id:number;payment_id:number;source_settlement_id:number;bank_mutation_id:number;
+    }>(
+      `select c.id,c.payment_id,c.source_settlement_id,c.bank_mutation_id
+      from sport_center.posted_settlement_correction_ledger c
+      join sport_center.sport_payments sp on sp.id=c.payment_id
+      join sport_center.payment_settlement_batches old on old.id=c.source_settlement_id
+      join sport_center.accounting_journals original on original.id=c.source_journal_id
+      join sport_center.accounting_journals reverse_j on reverse_j.id=c.reverse_journal_id
+      join sport_center.accounting_journals restate_j on restate_j.id=c.restate_journal_id
+      join public.bank_mutations bank on bank.id=c.bank_mutation_id
+      where c.payment_id=any($1::int[])
+        and c.company_id=sp.company_id and c.company_id=old.company_id
+        and bank.company_id=c.company_id and bank.amount>0
+        and old.status='posted' and original.status='posted'
+        and reverse_j.status='posted' and restate_j.status='posted'
+        and old.settlement_journal_id=c.source_journal_id
+        and old.settlement_date=c.source_date
+        and c.target_date::text=sp.expected_settlement_date::text
+        and bank.transaction_date=c.target_date
+        and c.gross_amount=sp.amount and c.mdr_amount=sp.mdr_amount
+        and c.net_amount=sp.net_amount
+        and reverse_j.journal_date::text=c.source_date::text
+        and restate_j.journal_date::text=c.target_date::text
+        and reverse_j.source_id=c.correction_key||':reverse'
+        and restate_j.source_id=c.correction_key||':restate'`,
+      [wrongDayIds]);
+    const map=new Map(corrected.rows.map(entry=>[Number(entry.payment_id),entry]));
+    return result.rows.map(payment=>{
+      const c=map.get(payment.id);
+      return c && Number(c.source_settlement_id)===Number(payment.posted_wrong_day_batch_id)
+        ? {...payment,posted_correction_ledger_id:Number(c.id),
+           posted_correction_batch_id:Number(c.source_settlement_id),
+           posted_correction_bank_mutation_id:Number(c.bank_mutation_id)}
+        : payment;
+    });
+  } catch {
+    return result.rows;
+  }
+}
+
+export function wrongDayCorrectionState(mutationId:number,payment:Pick<QrisPaymentRow,
+  'posted_wrong_day_batch_id'|'posted_correction_ledger_id'|
+  'posted_correction_batch_id'|'posted_correction_bank_mutation_id'>):
+  'none'|'uncorrected'|'compensation_recorded' {
+  const batchId=Number(payment.posted_wrong_day_batch_id);
+  if(!Number.isSafeInteger(batchId)||batchId<=0)return 'none';
+  return Number(payment.posted_correction_ledger_id)>0
+    && Number(payment.posted_correction_batch_id)===batchId
+    && Number(payment.posted_correction_bank_mutation_id)===mutationId
+    ? 'compensation_recorded':'uncorrected';
 }
 
 function findExactPaymentSubset(
@@ -486,7 +547,8 @@ function synthesizeDiagnostic(
     selected.map((payment) => [String(payment.id), safeNumber(payment.amount) ?? 0]),
   );
 
-  const postedWrongDay = selected.filter(payment => payment.posted_wrong_day_batch_id != null);
+  const postedWrongDay = selected.filter(payment => wrongDayCorrectionState(mutation.id,payment)==='uncorrected');
+  const compensationRecorded = selected.filter(payment => wrongDayCorrectionState(mutation.id,payment)==='compensation_recorded');
   const dateMatch =
     selected.length > 0
     && settlementDate != null
@@ -497,7 +559,8 @@ function synthesizeDiagnostic(
     mutation_id: mutation.id,
     company_id: mutation.company_id,
     provider_code: "mandiri_direct",
-    mutation_source_classification: postedWrongDay.length > 0 ? "QRIS_POSTED_WRONG_DAY_REVIEW" : "QRIS_LIVE_REVIEW",
+    mutation_source_classification: postedWrongDay.length > 0 ? "QRIS_POSTED_WRONG_DAY_REVIEW"
+      : compensationRecorded.length > 0 ? "QRIS_POSTED_CORRECTION_REVIEW" : "QRIS_LIVE_REVIEW",
     source_date: settlementDate,
     estimated_settlement_date: settlementDate,
     gross_amount: gross,
@@ -513,9 +576,12 @@ function synthesizeDiagnostic(
     observed_deduction: mdr,
     effective_deduction_rate: gross > 0 ? mdr / gross : null,
     reconciliation_status: "REVIEW",
-    confidence: postedWrongDay.length > 0 ? 0.1 : exactAmountMatch ? 0.95 : selected.length > 0 ? 0.6 : 0.2,
+    confidence: (postedWrongDay.length>0 || compensationRecorded.length>0) ? 0.1 : exactAmountMatch ? 0.95 : selected.length > 0 ? 0.6 : 0.2,
     review_reason: postedWrongDay.length > 0
       ? `Payment ${postedWrongDay.map(p => p.booking_number ?? p.id).join(', ')} masih terikat ke settlement POSTED pada tanggal berbeda (batch ${postedWrongDay.map(p=>p.posted_wrong_day_batch_id).join(', ')}). Nominal cocok bukan persetujuan; koreksi jurnal/settlement resmi diperlukan sebelum approve.`
+      : compensationRecorded.length > 0
+      ? "Kompensasi payment "+compensationRecorded.map(p=>p.booking_number??p.id).join(", ")
+        +" tercatat pada registry append-only. Batch asli tetap POSTED; bukti ini belum mengesahkan MATCH/POST bank. Penyelesaian canonical dan persetujuan keuangan terpisah diperlukan."
       : exactAmountMatch
       ? (dateMatch
           ? "Payment QRIS live membentuk nominal netto dan tanggal settlement yang tepat sama dengan mutasi bank. Kandidat siap dipersiapkan menjadi settlement canonical."
@@ -533,9 +599,12 @@ function synthesizeDiagnostic(
     diagnostic_payment_count: selected.length,
     diagnostic_has_expected_dates:
       selected.length > 0 && expectedDates.length === selected.length,
-    diagnostic_date_match: dateMatch && postedWrongDay.length === 0,
+    diagnostic_date_match: dateMatch && postedWrongDay.length === 0 && compensationRecorded.length === 0,
     posted_wrong_day_payment_ids: postedWrongDay.map(p => p.id),
     posted_wrong_day_batch_ids: postedWrongDay.map(p => p.posted_wrong_day_batch_id),
+    posted_correction_payment_ids: compensationRecorded.map(p=>p.id),
+    posted_correction_ledger_ids: compensationRecorded.map(p=>p.posted_correction_ledger_id),
+    posted_correction_match_authorized: false,
     diagnostic_amount_difference: difference,
     diagnostic_bank_date: settlementDate,
     candidate_source: LIVE_SOURCE,
