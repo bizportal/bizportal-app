@@ -1,11 +1,16 @@
 import { AppShell } from "@/components/layout/AppShell";
 import { ModuleHub } from "@/components/layout/ModuleHub";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { sportCenterDevMemberUrl } from "@/lib/sportCenterDevMemberUrl";
 import {
   BookOpen, Landmark, Receipt, DollarSign, Package, Banknote, FileSpreadsheet, Brain,
 } from "lucide-react";
 
 export default function FinanceHubPage() {
+  const memberUrl = sportCenterDevMemberUrl(
+    import.meta.env.VITE_SC_FINANCE_REVIEW_NAV,
+    typeof window === "undefined" ? undefined : window.location.origin,
+  );
   return (
     <AppShell>
       <PageHeader
@@ -14,6 +19,14 @@ export default function FinanceHubPage() {
         breadcrumb={[{ label: "Dashboard", href: "/dashboard" }, { label: "Finance" }]}
         favoriteEnabled
       />
+      {memberUrl && (
+        <div className="mb-4 rounded-lg border p-4">
+          <a href={memberUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">
+            Buka Detail Member Sport Center DEV
+          </a>
+          <p className="mt-1 text-sm text-muted-foreground">Login Sport Center DEV terpisah. Tautan ini tidak mengirim data atau menyetujui koreksi.</p>
+        </div>
+      )}
       <ModuleHub
         showHeader={false}
         moduleIcon={BookOpen}
