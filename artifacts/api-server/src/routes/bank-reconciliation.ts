@@ -1,3 +1,4 @@
+import { createBankReconReadTiming } from "../lib/bank-recon-read-timing";
 import { normalizeCanonicalBankMutationId } from "../lib/reconciliation/canonicalBankMutationId";
 import { Router, type IRouter, type Request } from "express";
 import { pool } from "@workspace/db";
@@ -7987,7 +7988,11 @@ router.get("/bank-reconciliation/mutations/:mutationId", async (req, res): Promi
   }
 });
 router.get("/bank-reconciliation/mutations", async (req, res): Promise<void> => {
+  const readTiming = createBankReconReadTiming("mutations", process.env.APP_ENV === "development", (fields) => req.log.info(fields, "BankRecon read timing"));
+  res.once("finish", () => readTiming.finish(res.statusCode));
+  const authStarted = readTiming.start();
   const actor = await getApprovalActor(req).catch(() => null);
+  readTiming.mark("auth", authStarted);
   if (!actor) { res.status(401).json({ error: "Unauthorized" }); return; }
   try {
     const { where, values } = scopeBankMutationRead(buildMutationFilters(req), actor.companyId, actor.signedSuperAdmin === true);
@@ -7996,13 +8001,16 @@ router.get("/bank-reconciliation/mutations", async (req, res): Promise<void> => 
     const limit = Math.min(requestedLimit ?? 20, 1_000);
     const offset = Number.isInteger(requestedOffset) && requestedOffset >= 0 ? requestedOffset : 0;
 
+    const countStarted = readTiming.start();
     const countResult = await pool.query<{ total: string }>(
       `select count(*)::text as total
          from public.bank_mutations bm
         where ${where}`,
       values,
     );
+    readTiming.mark("count_query", countStarted);
     const listValues = [...values, limit, offset];
+    const listStarted = readTiming.start();
     const result = await pool.query(
       `select ${mutationListColumns}
          from public.bank_mutations bm
@@ -8012,6 +8020,7 @@ router.get("/bank-reconciliation/mutations", async (req, res): Promise<void> => 
        offset $${listValues.length}`,
       listValues,
     );
+    readTiming.mark("list_query", listStarted);
     await hydrateMutationCandidateDetails(result.rows as MutationCandidateRow[]);
     await hydrateQrisReviewDiagnostics(result.rows as MutationCandidateRow[]);
 
@@ -8042,10 +8051,15 @@ router.get("/bank-reconciliation/mutations", async (req, res): Promise<void> => 
 });
 
 router.get("/bank-reconciliation/summary", async (req, res): Promise<void> => {
+  const readTiming = createBankReconReadTiming("summary", process.env.APP_ENV === "development", (fields) => req.log.info(fields, "BankRecon read timing"));
+  res.once("finish", () => readTiming.finish(res.statusCode));
+  const authStarted = readTiming.start();
   const actor = await getApprovalActor(req).catch(() => null);
+  readTiming.mark("auth", authStarted);
   if (!actor) { res.status(401).json({ error: "Unauthorized" }); return; }
   try {
     const { where, values } = scopeBankMutationRead(buildMutationFilters(req), actor.companyId, actor.signedSuperAdmin === true);
+    const summaryStarted = readTiming.start();
     const result = await pool.query(
       `select bm.status, count(*)::text as count, coalesce(sum(bm.amount), 0)::text as total_amount
          from public.bank_mutations bm
@@ -8054,6 +8068,7 @@ router.get("/bank-reconciliation/summary", async (req, res): Promise<void> => {
         order by bm.status`,
       values,
     );
+    readTiming.mark("summary_query", summaryStarted);
     res.json({ summary: result.rows });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
