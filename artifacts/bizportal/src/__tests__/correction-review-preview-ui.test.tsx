@@ -16,6 +16,7 @@ const synthetic = {
   postingDateApprovedForExecution: false,
   freshVersionedReviewRequired: true,
   candidateDigest: "a".repeat(64),
+  parentSnapshotDigest: "b".repeat(64),
   draft: { synthetic: true },
   requiredDecisions: [
     "DUPLICATE_NO_BANK_OUTFLOW",
@@ -49,5 +50,18 @@ describe("unmounted DEV correction review panel", () => {
     expect(screen.getByText("Koreksi ditahan")).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+  it("displays a bound pending proposal without granting access or creating actions", () => {
+    const binding={caseId:"SC-BAYU-80-20261214",version:"v10-candidate",requestId:"23",candidateDigest:synthetic.candidateDigest,parentSnapshotDigest:synthetic.parentSnapshotDigest,executionAllowed:false,financePostingAllowed:false,ownerOtpVerified:false,ownerOtpIssuanceEnabled:false,cashOutflowAllowed:false,novemberReceiptCreationAllowed:false};
+    const request={...binding,status:"pending",reused:false,reviewDecisionStatus:"NOT_VERIFIED"};
+    const proposal={...binding,proposalId:"24",status:"pending",reused:false,contextDigest:"c".repeat(64),scope:"DEV_CASE_80_ONLY",permission:"PROJECTION_DRAFT_ASSESSMENT_ONLY",grantActive:false,otpIssuanceAllowed:false};
+    const fetch=vi.fn(); vi.stubGlobal("fetch",fetch);
+    const {rerender}=render(<CorrectionReviewPreview packet={synthetic} records={{request,proposal}}/>);
+    expect(screen.getByText("Usulan reviewer menunggu keputusan")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<CorrectionReviewPreview packet={synthetic} records={{request,proposal:{...proposal,requestId:"99"}}}/>);
+    expect(screen.getByText("Status review ditahan")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

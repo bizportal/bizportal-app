@@ -54,3 +54,39 @@ export function toCorrectionReviewDisplay(packet: unknown): CorrectionReviewDisp
     requirements: REQUIRED.map((key) => DECISIONS[key]),
   };
 }
+
+export type CorrectionReviewLifecycleDisplay = {
+  state: "unavailable" | "held" | "request-pending" | "proposal-pending" | "assessment-reviewed" | "assessment-rejected";
+  title: string;
+  detail: string;
+};
+
+const isDigest = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const isId = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value);
+const NO_AUTHORITY = ["executionAllowed", "financePostingAllowed", "ownerOtpVerified", "ownerOtpIssuanceEnabled", "cashOutflowAllowed", "novemberReceiptCreationAllowed"] as const;
+
+/**
+ * Display adapter for non-posting SC record responses. The parent is responsible
+ * for obtaining fresh responses from an authorized DEV session. This function
+ * makes no requests, grants no access and is not proof of authorization.
+ */
+export function toCorrectionReviewLifecycleDisplay(preview: unknown, records?: unknown): CorrectionReviewLifecycleDisplay {
+  const unavailable = (): CorrectionReviewLifecycleDisplay => ({state:"unavailable",title:"Status review belum tersedia",detail:"Belum ada respons review dari jalur DEV yang berwenang."});
+  const held = (): CorrectionReviewLifecycleDisplay => ({state:"held",title:"Status review ditahan",detail:"Respons tidak sesuai dengan kandidat terkini. Tidak ada akses, persetujuan, OTP atau posting yang dianggap sah."});
+  if (records == null) return unavailable();
+  if (toCorrectionReviewDisplay(preview).state !== "review-only" || !isRecord(preview) || !isDigest(preview.candidateDigest) || !isDigest(preview.parentSnapshotDigest) || preview.candidateDigest === preview.parentSnapshotDigest || !isRecord(records) || Object.keys(records).some(key => !["request","proposal","assessment"].includes(key))) return held();
+  const {request, proposal, assessment} = records;
+  if (request == null && proposal == null && assessment == null) return unavailable();
+  if (!isRecord(request) || !isId(request.requestId)) return held();
+  const matches = (record: unknown): record is Record<string, unknown> => isRecord(record) && record.caseId === "SC-BAYU-80-20261214" && record.version === VERSION && record.requestId === request.requestId && record.candidateDigest === preview.candidateDigest && record.parentSnapshotDigest === preview.parentSnapshotDigest && NO_AUTHORITY.every(flag => record[flag] === false);
+  if (!matches(request) || request.status !== "pending" || request.reviewDecisionStatus !== "NOT_VERIFIED" || typeof request.reused !== "boolean") return held();
+  if (proposal != null && (!matches(proposal) || !isId(proposal.proposalId) || proposal.proposalId === request.requestId || proposal.status !== "pending" || typeof proposal.reused !== "boolean" || !isDigest(proposal.contextDigest) || proposal.scope !== "DEV_CASE_80_ONLY" || proposal.permission !== "PROJECTION_DRAFT_ASSESSMENT_ONLY" || proposal.grantActive !== false || proposal.otpIssuanceAllowed !== false)) return held();
+  if (assessment != null) {
+    if (!matches(assessment) || !isId(assessment.assessmentId) || assessment.assessmentId === request.requestId || (isRecord(proposal) && assessment.assessmentId === proposal.proposalId) || assessment.status !== "reviewed" || assessment.reviewDecisionStatus !== "PROJECTION_DRAFT_ASSESSED_ONLY") return held();
+    if (assessment.decision === "REJECT_PROJECTION_DRAFT") return {state:"assessment-rejected",title:"Draft ditolak Finance",detail:"Penilaian draft saja; tidak ada persetujuan posting, OTP atau pembatalan pembayaran."};
+    if (assessment.decision === "ACCEPT_PROJECTION_DRAFT_FOR_REVIEW") return {state:"assessment-reviewed",title:"Draft dinilai untuk review lanjutan",detail:"Bukan keputusan posting. Finalisasi Finance dan OTP Owner tetap diperlukan."};
+    return held();
+  }
+  if (proposal != null) return {state:"proposal-pending",title:"Usulan reviewer menunggu keputusan",detail:"Usulan saja. Hak reviewer belum aktif; OTP dan posting ditahan."};
+  return {state:"request-pending",title:"Permintaan review menunggu Finance",detail:"Belum ada keputusan Finance; posting dan OTP ditahan."};
+}
