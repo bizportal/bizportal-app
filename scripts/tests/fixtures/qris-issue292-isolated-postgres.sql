@@ -65,6 +65,10 @@ approved_at timestamptz,posted_at timestamptz,bank_account_id text,
 reconciliation_status text,review_code text,review_reason text,
 approved_by text,posted_by text,updated_at timestamptz DEFAULT now()
 );
+-- The shared-receipt guard also reads the existing SC claim projection;
+-- this historical settlement fixture deliberately starts with no such claims.
+CREATE TABLE sport_center.bank_mutations(id integer PRIMARY KEY,company_id integer,bank_account_id text,transaction_date text,amount numeric,credit_amount numeric,debit_amount numeric,direction text,status text,approved_at timestamptz,accounting_posted boolean,mutation_key text,source_classification text,source_app text,source_table text,source_id text,canonical_key text,uat_marker text,matched_payment_id integer,matched_order_id integer);
+CREATE TABLE sport_center.bank_reconciliation_matches(id serial PRIMARY KEY,mutation_id integer,candidate_type text,candidate_id integer,status text,match_score integer,amount_match boolean,date_match boolean,status_valid_match boolean);
 CREATE TABLE public.bank_reconciliation_matches (
 id bigint PRIMARY KEY,mutation_id bigint,candidate_type text,candidate_id bigint,
 candidate_source text,status text

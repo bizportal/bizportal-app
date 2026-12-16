@@ -1,4 +1,5 @@
 import { normalizeCanonicalBankMutationId } from "../lib/reconciliation/canonicalBankMutationId";
+import { readSportCenterBankClaim, permitsSportCenterSourceJournal, permitsSportCenterCanonicalSettlement } from "../lib/reconciliation/sportCenterBankClaim";
 import {
   isYokke434494ExceptionEligible,
   YOKKE434494_CONFIRMATION,
@@ -3498,6 +3499,13 @@ export async function approveCanonicalSettlementLink(
     throw new ApprovalError("Payment settlement tidak seluruhnya QRIS confirmed aktif.", 409, "CANONICAL_SETTLEMENT_PAYMENT_INVALID");
   }
 
+  // The public bank receipt is already locked. A prior SC claim may only
+  // link the same canonical payment, never an unrelated settlement batch.
+  const scClaim = await readSportCenterBankClaim(client, mutationId);
+  if (!await permitsSportCenterCanonicalSettlement(client, scClaim, settlementId)) {
+    throw new ApprovalError("Mutasi sudah diklaim Sport Center; kandidat settlement berbeda atau ambigu.", 409, "SPORT_CENTER_BANK_CLAIM_CONFLICT");
+  }
+
   const otherMutationLink = await client.query<{ id: number }>(
     `select id from sport_center.payment_settlement_batches
       where (bank_mutation_id=$1 or canonical_bank_mutation_id=$1) and id<>$2 limit 1 for update`,
@@ -3792,6 +3800,10 @@ export async function approveBankMutation(
       idempotencyKey,
     );
   }
+  const scClaim = direction === "IN" ? await readSportCenterBankClaim(client, mutationId) : { kind: "none" } as const;
+  if (!permitsSportCenterSourceJournal(scClaim, selectedCandidateType, selectedCandidateId, selectedCandidateSource)) {
+    throw new ApprovalError("Mutasi sudah diklaim Sport Center; hanya jurnal sumber pembayaran yang sama dapat ditautkan.", 409, "SPORT_CENTER_BANK_CLAIM_CONFLICT");
+  }
   const bankCoaId = await resolveApprovalBankAccount(
     client,
     companyId,
@@ -3933,6 +3945,12 @@ export async function approveBankMutation(
         actor,
       );
     }
+  }
+
+  // Claimed receipts must reuse the actual posted source journal above.
+  // Never fall through to a generic or reclassification journal for a claim.
+  if (scClaim.kind !== "none") {
+    throw new ApprovalError("Mutasi Sport Center memerlukan jurnal sumber posted dengan rekening yang sama, bukan jurnal bank kedua.", 409, "SPORT_CENTER_BANK_CLAIM_REUSE_REQUIRED");
   }
 
   const contra = sourceReceiptJournal
