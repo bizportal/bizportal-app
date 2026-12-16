@@ -73,12 +73,14 @@ describe("bank mutation read authorization", () => {
     }
   });
 
-  it("compares QRIS settlement IDs using their integer database types", () => {
+  it("compares exact candidate IDs across text and numeric database types", () => {
     const src = readFileSync(resolve(process.cwd(), "src/routes/bank-reconciliation.ts"), "utf8");
-    expect(src.split("settlement_batch.id = settlement_match.candidate_id").length - 1).toBe(2);
-    expect(src).not.toContain("settlement_batch.id::text = settlement_match.candidate_id");
-    expect(src).toContain("rule_match.candidate_id = rule.id");
-    expect(src).not.toContain("rule_match.candidate_id = rule.id::text");
+    const projection = src.split("const mutationListColumns = `")[1]?.split("`;")[0] ?? "";
+    expect(projection).not.toBe("");
+    expect(projection.split("settlement_batch.id::text = settlement_match.candidate_id::text").length - 1).toBe(2);
+    expect(projection).not.toMatch(/settlement_batch\.id\s*=\s*settlement_match\.candidate_id/);
+    expect(projection.split("rule_match.candidate_id::text = rule.id::text").length - 1).toBe(1);
+    expect(projection).not.toMatch(/rule_match\.candidate_id\s*=\s*rule\.id\b/);
   });
 
   it("honors signed OTP sessions ahead of the development-only legacy session", () => {
