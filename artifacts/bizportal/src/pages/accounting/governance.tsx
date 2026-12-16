@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { useCompany } from "@/contexts/CompanyContext";
+import { sportCenterGovernanceReviewUrl } from "@/lib/sportCenterDevMemberUrl";
 
 const API = "/api/accounting/governance";
 
@@ -510,6 +511,34 @@ function OverrideDialog({ companyId, onClose }: { companyId: number; onClose: ()
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
+// Read-only handoff: generic journal approvals and overrides are not the case-specific Finance decision.
+export function SportCenterHistoricalReviewHandoff({ companyId, enabled, origin }: {
+  companyId: unknown;
+  enabled: unknown;
+  origin: unknown;
+}) {
+  const memberUrl = sportCenterGovernanceReviewUrl(companyId, enabled, origin);
+  if (!memberUrl) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Koreksi Histori Sport Center DEV</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <p className="text-sm text-muted-foreground">
+          Buka data member melalui sesi Sport Center DEV untuk review khusus koreksi histori. Tautan ini tidak membuat permintaan, menyetujui koreksi, atau memposting jurnal.
+        </p>
+        <a href={memberUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">
+          Buka Detail Member Sport Center DEV
+        </a>
+        <p className="text-sm text-muted-foreground">
+          Persetujuan jurnal biasa dan Emergency Override bukan jalur koreksi histori lintas ledger. Ikuti persetujuan Finance khusus dan OTP Owner yang berlaku.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function GovernancePage() {
   const { activeCompanyId } = useCompany();
   const [showOverride, setShowOverride] = useState(false);
@@ -538,6 +567,12 @@ export default function GovernancePage() {
             <ShieldAlert className="w-4 h-4 mr-2" /> Emergency Override
           </Button>
         </div>
+
+        <SportCenterHistoricalReviewHandoff
+          companyId={activeCompanyId}
+          enabled={import.meta.env.VITE_SC_FINANCE_REVIEW_NAV}
+          origin={typeof window === "undefined" ? undefined : window.location.origin}
+        />
 
         <KPICards companyId={activeCompanyId} />
 
