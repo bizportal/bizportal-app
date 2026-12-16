@@ -4,3 +4,8 @@ export function sportCenterDevMemberUrl(enabled: unknown, origin: unknown): stri
     ? "https://dev.cstlogistic.co.id:8443/admin/memberships"
     : null;
 }
+
+// Scoped navigation only, never a Finance approval or authorization.
+export function sportCenterGovernanceReviewUrl(companyId: unknown, enabled: unknown, origin: unknown): string | null {
+  return companyId === 1 ? sportCenterDevMemberUrl(enabled, origin) : null;
+}
