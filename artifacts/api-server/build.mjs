@@ -15,7 +15,7 @@ async function buildAll() {
   await rm(distDir, { recursive: true, force: true });
 
   await esbuild({
-    entryPoints: [path.resolve(artifactDir, "src/index.ts")],
+    entryPoints: { index: path.resolve(artifactDir, "src/index.ts"), "cg-dev-bank-recovery": path.resolve(artifactDir, "src/cli/cg-dev-bank-recovery.ts") },
     platform: "node",
     bundle: true,
     format: "esm",
