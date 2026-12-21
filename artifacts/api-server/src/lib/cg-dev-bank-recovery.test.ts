@@ -7,7 +7,7 @@ import {recoverExistingDevBankSheet} from "./bank-sheet-sync";
 const config={id:2,company_id:1,sheet_id:"synthetic-sheet",tab_name:"mutasidev",label:"QA",bank_account_id:7,bank_account_number:null,account_type:"bank"};
 const canonical=crypto.createHash("sha256").update("1|7|2026-12-21|0|9000000|QA CORPORATE").digest("hex");
 const row={id:9,mutation_key:"QA-KEY",canonical_key:"old-key",transaction_date:"2026-12-21",description:"QA Corporate",amount:"90000",credit_amount:"90000",debit_amount:"0",status:"unmatched",reconciliation_status:null,accounting_posted:false,journal_entry_id:null,matched_payment_id:null,matched_order_id:null,linked_transaction_type:null,linked_transaction_id:null,suspected_duplicate:false,sheet_config_id:null,import_batch_id:null,import_row_id:null,used:false,source_classification:"unknown"};
-let item={...row};
+let item: Omit<typeof row, 'sheet_config_id'> & {sheet_config_id:number|null}={...row};
 const keys=["APP_ENV","BIZPORTAL_CG_MANUAL_BANK_RECOVERY_DEV"] as const;
 const env=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
 beforeEach(()=>{

@@ -6,10 +6,6 @@ on:
       - "artifacts/api-server/src/lib/cg-dev-bank-recovery.test.ts"
       - "artifacts/api-server/src/cli/cg-dev-bank-recovery.ts"
       - "artifacts/api-server/build.mjs"
-      - "artifacts/api-server/src/routes/corporate-gym-report-dev.ts"
-      - "artifacts/api-server/src/routes/index.ts"
-      - "lib/db/src/corporate-gym-report-dev.ts"
-      - "lib/db/src/index.ts"
       - ".github/workflows/corporate-gym-phase9-dev.yml"
 permissions:
   contents: read
