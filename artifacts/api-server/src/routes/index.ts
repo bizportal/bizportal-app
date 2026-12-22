@@ -19,6 +19,7 @@ import salesCoreRouter from "./sales-core";
 import adminRealtimeRouter from "./admin-realtime";
 import driverGeofenceRouter from "./driver-geofence";
 import legacyReadParityRouter from "./legacy-read-parity";
+import devArAgingRouter from "./dev-ar-aging";
 import aiReviewReadParityRouter from "./ai-review-read-parity";
 import cashBankReadParityRouter from "./cash-bank-read-parity";
 import scFutureCashPreviewRouter from "./sc-future-cash-preview";
@@ -162,6 +163,7 @@ router.use(businessDashboardRouter);
 router.use(salesCoreRouter);
 router.use(driverGeofenceRouter);
 router.use(adminRealtimeRouter);
+if (isDevelopmentEnvironment()) router.use(devArAgingRouter);
 router.use(legacyReadParityRouter);
 router.use(aiReviewReadParityRouter);
 // Signed Owner read-only cash preview must precede the generic cash-bank auth fallback.
