@@ -1,4 +1,5 @@
-import { useGetArAging, getGetArAgingQueryKey } from "@shared/api-client-react";
+import { useGetArAging, getGetArAgingQueryKey, customFetch, type AgingReport } from "@shared/api-client-react";
+import { useCompany } from "@/contexts/CompanyContext";
 import { AppShell } from "@/components/layout/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -18,7 +19,13 @@ const bucketColor = (b: string) => {
 };
 
 export default function ArAgingPage() {
-  const { data, isLoading, error } = useGetArAging({ query: { queryKey: getGetArAgingQueryKey() } });
+  const { activeCompanyId, companyQueryParam, isConsolidated } = useCompany();
+  const companySelected = !isConsolidated && typeof activeCompanyId === "number" && activeCompanyId > 0;
+  const { data, isLoading, error } = useGetArAging({ query: {
+    queryKey: [...getGetArAgingQueryKey(), activeCompanyId],
+    queryFn: ({ signal }) => customFetch<AgingReport>(`/api/reports/ar-aging?${companyQueryParam}`, { signal }),
+    enabled: companySelected,
+  } });
 
   return (
     <AppShell>
@@ -29,10 +36,12 @@ export default function ArAgingPage() {
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Receipt className="h-6 w-6" /> Piutang (Accounts Receivable)
           </h1>
-          <p className="text-sm text-muted-foreground">Daftar tagihan penjualan yang belum lunas — menampilkan sisa tagihan setelah pembayaran (tidak termasuk yang dibatalkan)</p>
+          <p className="text-sm text-muted-foreground">Saldo invoice penjualan yang belum lunas berdasarkan dokumen penjualan, dengan umur sejak tanggal invoice. Bukan bukti rekonsiliasi subledger atau GL.</p>
         </div>
 
-        {error ? (
+        {!companySelected ? (
+          <div className="text-muted-foreground">Pilih satu perusahaan untuk melihat piutang.</div>
+        ) : error ? (
           <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive" data-testid="error-state">
             Gagal memuat: {String((error as any)?.message ?? error)}
           </div>
