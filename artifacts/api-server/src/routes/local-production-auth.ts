@@ -3,6 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { compare, hash } from "bcryptjs";
 import { pool } from "@workspace/db";
 import { sendAdminLoginOtpEmail } from "../lib/smtp";
+import { classifySmtpFailure } from "../lib/smtp-failure-category";
 import { prodPayrollOtpAccount, isPinnedProdPayrollAuthority, PROD_PAYROLL_OTP_METHOD } from "./payroll-prod-otp-policy";
 import {
   getProductionSession,
@@ -602,8 +603,8 @@ router.post("/auth/email-otp/send", async (
     }
 
     genericEmailOtpResponse(response);
-  } catch {
-    request.log.error({ route: "email-otp-send" }, "Local email OTP request failed");
+  } catch (error) {
+    request.log.error({ route: "email-otp-send", failureCategory: classifySmtpFailure(error) }, "Local email OTP request failed");
     genericEmailOtpResponse(response);
   }
 });
