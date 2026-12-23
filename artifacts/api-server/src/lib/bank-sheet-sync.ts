@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { pool } from "@workspace/db";
+import { pool, getRuntimeDatabaseUrl } from "@workspace/db";
 import {
   readSpreadsheetValues,
   spreadsheetCellRange,
@@ -1058,4 +1058,110 @@ export async function syncAllBankSheetConfigs(companyId?: number) {
     }
   }
   return summaries;
+}
+
+// Corporate GYM one-time DEV recovery. Reuses this module's verified parser
+// and canonicalKey, but deliberately does not call syncConfig: that routine
+// writes back to the Sheet, can insert new transactions and requires is_active.
+// This operator path can only repair provenance on an exact existing IN row.
+type RecoveryRow = {
+ id:number; mutation_key:string|null; canonical_key:string|null; transaction_date:string;
+ description:string; amount:string; credit_amount:string; debit_amount:string;
+ status:string; reconciliation_status:string|null; accounting_posted:boolean; journal_entry_id:number|null;
+ matched_payment_id:number|null; matched_order_id:number|null; linked_transaction_type:string|null; linked_transaction_id:number|null;
+ suspected_duplicate:boolean; sheet_config_id:number|null; import_batch_id:number|null; import_row_id:number|null;
+ used:boolean; source_classification:string|null;
+};
+type RecoverySelection={id:number;row:number;key:string;oldCanonical:string|null;canonical:string;oldConfig:number|null;oldClassification:string|null};
+function assertRecoveryDevUrl(value:string):void{
+ const url=new URL(value), user=decodeURIComponent(url.username), ref="xssrfshdrtdfupgqwfdw";
+ const direct=user==="postgres" && url.hostname===`db.${ref}.supabase.co`;
+ const pooler=user===`postgres.${ref}` && url.hostname.endsWith(".pooler.supabase.com");
+ if(url.protocol!=="postgresql:"&&url.protocol!=="postgres:")throw new Error("CG_RECOVERY_DB_TARGET_INVALID");
+ if((!direct&&!pooler)||url.pathname!=="/postgres"||!["require","verify-ca","verify-full"].includes(url.searchParams.get("sslmode")??""))throw new Error("CG_RECOVERY_DB_TARGET_INVALID");
+}
+export async function recoverExistingDevBankSheet(configId:number,expectedManifest?:string){
+ if(process.env.APP_ENV?.trim().toLowerCase()!=="development"||process.env.BIZPORTAL_CG_MANUAL_BANK_RECOVERY_DEV!=="true")
+  throw new Error("CG_RECOVERY_DEV_ONLY");
+ if(!Number.isSafeInteger(configId)||configId<1|| (expectedManifest!==undefined&&!/^[a-f0-9]{64}$/.test(expectedManifest)))
+  throw new Error("CG_RECOVERY_INPUT_INVALID");
+ assertRecoveryDevUrl(await getRuntimeDatabaseUrl());
+ const configSql=`select config.id,config.company_id,config.sheet_id,config.tab_name,config.label,
+ config.bank_account_id,config.bank_account_number,cba.account_type
+ from public.bank_sheet_configs config join public.company_bank_accounts cba on cba.id=config.bank_account_id and cba.company_id=1
+ where config.id=$1 and config.company_id=1 and cba.is_active and not config.is_active and lower(btrim(config.tab_name))='mutasidev'`;
+ const initial=(await pool.query<SheetConfig>(configSql,[configId])).rows;
+ if(initial.length!==1)throw new Error("CG_RECOVERY_INACTIVE_DEV_CONFIG_REQUIRED");
+ const config=initial[0]!;
+ if(!config.bank_account_id||!config.sheet_id)throw new Error("CG_RECOVERY_BANK_MAPPING_REQUIRED");
+ const prepared=parseRows(await readSpreadsheetValues(config.sheet_id,config.tab_name),config.account_type).mutations
+  .filter(row=>row.direction==="IN"&&Number.isSafeInteger(row.amount)&&row.amount>0&&row.credit===row.amount&&row.debit===0)
+  .map(row=>({row,canonical:canonicalKey(row,1,config.bank_account_id),legacy:canonicalKey(row,1,null)}));
+ if(!prepared.length)throw new Error("CG_RECOVERY_SOURCE_ROWS_REQUIRED");
+ const client=await pool.connect();
+ try{
+  // readonly preview never locks/writes source rows. Apply is one transaction
+  // against the same verified DEV DB, with global competing-post locks.
+  await client.query(expectedManifest?"begin":"begin read only");
+  const identity=(await client.query<{actor:string;login:string}>("select current_user::text as actor,session_user::text as login")).rows[0];
+  if(identity?.actor!=="postgres"||identity.login!=="postgres")throw new Error("CG_RECOVERY_OPERATOR_IDENTITY_REQUIRED");
+  if(expectedManifest){
+   await client.query("lock table public.bank_mutations,public.bank_reconciliation_matches,public.accounting_entries,sport_center.bank_mutations in share row exclusive mode nowait");
+   await client.query("lock table public.bank_sheet_configs in share mode nowait");
+  }
+  const locked=(await client.query<SheetConfig>(configSql,[configId])).rows[0];
+  if(!locked||locked.sheet_id!==config.sheet_id||locked.tab_name!==config.tab_name||locked.bank_account_id!==config.bank_account_id||locked.account_type!==config.account_type)
+   throw new Error("CG_RECOVERY_CONFIG_CHANGED");
+  const found=(await client.query<RecoveryRow>(`select m.id,m.mutation_key,m.canonical_key,m.transaction_date,m.description,m.amount::text,m.credit_amount::text,m.debit_amount::text,
+   m.status,m.reconciliation_status,m.accounting_posted,m.journal_entry_id,m.matched_payment_id,m.matched_order_id,m.linked_transaction_type,m.linked_transaction_id,
+   m.suspected_duplicate,m.sheet_config_id,m.import_batch_id,m.import_row_id,m.source_classification,
+   (exists(select 1 from public.bank_reconciliation_matches x where x.mutation_id=m.id and x.status in ('approved','posted','reconciled'))
+    or exists(select 1 from public.accounting_entries e where e.source::text='bank_reconciliation' and e.source_id=m.id)
+    or exists(select 1 from sport_center.bank_mutations x where x.mutation_key=m.mutation_key and x.status::text<>'rejected')
+    or exists(select 1 from sport_center.corporate_gym_settlements x where x.mutation_id=m.id or x.mutation_key=m.mutation_key)) as used
+   from public.bank_mutations m where m.company_id=1 and m.bank_account_id=$1::text and m.source='google_sheet' and m.direction='IN' order by m.id`,[config.bank_account_id])).rows;
+  const choices:RecoverySelection[]=[];
+  let held=0;
+  const canonicalCounts=new Map<string,number>();for(const item of prepared)canonicalCounts.set(item.canonical,(canonicalCounts.get(item.canonical)??0)+1);
+  for(const item of prepared){
+   const matches=found.filter(m=>(!!item.row.mutationKey&&m.mutation_key===item.row.mutationKey)||m.canonical_key===item.canonical||m.canonical_key===item.legacy);
+   if(matches.length!==1||canonicalCounts.get(item.canonical)!==1){held++;continue;}
+   const m=matches[0]!;
+   if(!m.mutation_key||m.transaction_date!==item.row.transactionDate||Number(m.amount)!==item.row.amount||Number(m.credit_amount)!==item.row.credit||Number(m.debit_amount)!==item.row.debit||
+      normalizeDescription(m.description??"")!==normalizeDescription(item.row.description)||
+      m.status!=="unmatched"||![null,"new","unmatched"].includes(m.reconciliation_status)||m.accounting_posted!==false||m.suspected_duplicate!==false||m.used||
+      m.journal_entry_id!=null||m.matched_payment_id!=null||m.matched_order_id!=null||m.linked_transaction_type!=null||m.linked_transaction_id!=null||
+      m.import_batch_id!=null||m.import_row_id!=null||(m.sheet_config_id!=null&&m.sheet_config_id!==configId)){
+    held++;continue;
+   }
+   const dup=(await client.query<{conflict:boolean}>(`select exists(select 1 from public.bank_mutations x where x.id<>$1 and x.status<>'rejected' and (x.canonical_key=$2 or x.mutation_key=$3)) as conflict`,[m.id,item.canonical,m.mutation_key])).rows[0];
+   if(dup?.conflict!==false||choices.some(c=>c.id===m.id)){held++;continue;}
+   choices.push({id:m.id,row:item.row.rowNumber,key:m.mutation_key,oldCanonical:m.canonical_key,canonical:item.canonical,oldConfig:m.sheet_config_id,oldClassification:m.source_classification});
+  }
+  choices.sort((a,b)=>a.id-b.id);
+  const manifest=crypto.createHash("sha256").update(JSON.stringify({version:1,configId,bankAccountId:config.bank_account_id,
+   sheetFingerprint:crypto.createHash("sha256").update(config.sheet_id+"|"+config.tab_name).digest("hex"),source:prepared.map(x=>[x.row.rowNumber,x.canonical,x.row.mutationKey]),choices})).digest("hex");
+  if(expectedManifest!==undefined&&expectedManifest!==manifest)throw new Error("CG_RECOVERY_MANIFEST_CHANGED");
+  if(expectedManifest!==undefined&&!choices.length)throw new Error("CG_RECOVERY_NO_VERIFIED_ROWS");
+  let verified=0;
+  if(expectedManifest){
+   const runId=crypto.randomUUID();
+   for(const c of choices){
+    const updated=await client.query(`update public.bank_mutations set canonical_key=$2,sheet_config_id=$3,source_classification='actual_bank_mutation',updated_at=now()
+     where id=$1 and company_id=1 and bank_account_id=$4::text and mutation_key=$5 and canonical_key is not distinct from $6
+     and sheet_config_id is not distinct from $7::integer and source_classification is not distinct from $8
+     and source='google_sheet' and status='unmatched' and not accounting_posted and journal_entry_id is null and not suspected_duplicate returning id`,
+     [c.id,c.canonical,configId,config.bank_account_id,c.key,c.oldCanonical,c.oldConfig,c.oldClassification]);
+    if(updated.rows.length!==1)throw new Error("CG_RECOVERY_PREIMAGE_CHANGED");
+    await client.query(`insert into sport_center.cg_dev_bank_sync_proofs(mutation_id,config_id,bank_account_id,canonical_key,source_row_number,run_id,manifest_sha256)
+     values($1,$2,$3,$4,$5,$6,$7) on conflict(mutation_id,config_id,canonical_key) do nothing`,
+     [c.id,configId,config.bank_account_id,c.canonical,c.row,runId,manifest]);
+    const proof=await client.query("select id from sport_center.cg_dev_bank_sync_proofs where mutation_id=$1 and config_id=$2 and canonical_key=$3",[c.id,configId,c.canonical]);
+    if(proof.rows.length!==1)throw new Error("CG_RECOVERY_PROOF_REQUIRED");
+    verified++;
+   }
+  }
+  await client.query("commit");
+  return {mode:expectedManifest?"recovered":"preview",configId,sourceRows:prepared.length,eligible:choices.length,held,verified,manifest,workerActivated:false,sheetWriteback:false,newMutations:0};
+ }catch(error){await client.query("rollback").catch(()=>undefined);throw error;}finally{client.release();}
 }
